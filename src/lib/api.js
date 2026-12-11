@@ -35,7 +35,7 @@ export const moveToDay = (id, date, position) =>
 /** Đúng các cột có thật trong bảng stuff. Mọi field khác của form bị loại bỏ. */
 const STUFF_COLUMNS = [
   'topic_id', 'parent_id', 'ignore_focus', 'type', 'title', 'note', 'link', 'status',
-  'date_mode', 'start_date', 'end_date', 'start_time', 'planned_date', 'position',
+  'date_mode', 'start_date', 'end_date', 'start_time', 'duration_min', 'planned_date', 'position',
   'freq', 'by_weekday', 'by_monthday', 'repeat_from', 'repeat_until',
 ]
 
