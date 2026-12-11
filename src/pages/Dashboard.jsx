@@ -282,7 +282,6 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
           onSetDuration={setDuration}
           journalByDate={journal}
           onJournalChange={load}
-          dragActive={!!dragging}
           weekView={(
             <WeekBoard days={week} onToggle={toggle} topicsById={topicsById}
                        onOpen={openEditor} onQuickAdd={quickAdd}
