@@ -2,12 +2,18 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useDraggable, useDroppable } from '@dnd-kit/core'
 import { addDays, format, getISODay } from 'date-fns'
 import { DAY_LABEL, iso } from '../lib/dates'
-import { classify, hhmm, initials, pad } from '../lib/today'
+import {
+  classify, layoutLanes, durationOf, hhmm, initials, pad, floor15, ceil15,
+} from '../lib/today'
 import { PlusIcon } from './Icons'
 import JournalModal from './JournalModal'
 
 const ICON = { task: '', event: '◆', habit: '↻' }
 const MAX_BUBBLES = 6
+const HOUR_PX = 64                 // chiều cao 1 giờ trên timeline
+const PX = HOUR_PX / 60            // px cho mỗi phút
+const GUTTER = 48                  // cột nhãn giờ bên trái
+const DURATIONS = [15, 30, 45, 60, 90, 120]
 
 const STATE_LABEL = {
   current: 'Đang diễn ra',
@@ -28,18 +34,20 @@ function useNow() {
   return now
 }
 
+const durText = (m) => (m < 60 ? `${m} phút` : m % 60 ? `${Math.floor(m / 60)}g${pad(m % 60)}` : `${m / 60} giờ`)
+
 /**
  * Màn hình chính "Hôm nay":
- *   Cột 1 — timeline các session của hôm nay; góc trên bên phải có các bong bóng
- *           việc đã qua giờ (kéo thả để dời lịch), nút xem lịch tuần và nút thêm.
- *   Cột 2 — ghi chú cập nhật trạng thái của session đang chọn
- *           (mặc định: session đang diễn ra).
+ *   Cột 1 — timeline các session hôm nay (cao theo thời lượng). Kéo trên
+ *           chỗ trống để tạo session mới. Góc trên bên phải: bong bóng việc đã
+ *           qua giờ chưa xong (kéo thả để dời lịch), nút lịch tuần, nút thêm.
+ *   Cột 2 — ghi chú của session đang chọn (mặc định: session đang diễn ra).
  *
- * Kéo thả dùng DndContext của Dashboard; component này chỉ đăng ký chỗ kéo/thả.
+ * Kéo thả session/bong bóng dùng DndContext của Dashboard.
  */
 export default function TodayView({
   today, items, overdue = [], weekView,
-  onToggle, onEdit, onAdd, onSaveNote,
+  onToggle, onEdit, onAdd, onCreate, onSaveNote, onSetDuration,
   journalByDate = {}, onJournalChange, dragActive = false,
 }) {
   const now = useNow()
@@ -51,12 +59,10 @@ export default function TodayView({
 
   const { timed, untimed } = useMemo(() => classify(items, nowMin), [items, nowMin])
 
-  // Task/event đã hết thời gian mà chưa xong → rời timeline, thành bong bóng.
-  // Habit lỡ giờ vẫn nằm trên timeline (habit không dời lịch được).
-  const isBubble = (i) => i._state === 'late' && i.type !== 'habit'
-  const onTimeline = timed.filter((i) => !isBubble(i))
+  // Hết thời lượng mà chưa xong → rời timeline, thành bong bóng (mọi loại).
+  const onTimeline = timed.filter((i) => i._state !== 'late')
   const bubbles = [
-    ...timed.filter(isBubble),
+    ...timed.filter((i) => i._state === 'late'),
     ...overdue.map((s) => ({ ...s, key: `od-${s.id}`, _state: 'overdue' })),
   ]
 
@@ -65,19 +71,16 @@ export default function TodayView({
   const all = [...onTimeline, ...untimed, ...bubbles]
   const selected = (selKey && all.find((i) => i.key === selKey)) || current || null
 
-  // Dải giờ hiển thị: tối thiểu 7h–22h, nới ra theo session và giờ hiện tại
-  const nowH = Math.floor(nowMin / 60)
-  const sessH = onTimeline.map((i) => Math.floor(i._s / 60))
-  const startH = Math.min(7, nowH, ...sessH)
-  const endH = Math.max(22, nowH, ...sessH)
-  const hours = []
-  for (let hr = startH; hr <= endH; hr++) hours.push(hr)
+  // Khung giờ hiển thị: tối thiểu 7:00–23:00, nới theo session và giờ hiện tại
+  const startH = Math.min(7, Math.floor(nowMin / 60), ...onTimeline.map((i) => Math.floor(i._s / 60)))
+  const endH = Math.min(24, Math.max(23, Math.ceil((nowMin + 60) / 60),
+    ...onTimeline.map((i) => Math.ceil(i._e / 60))))
 
   const shownBubbles = showAllBubbles ? bubbles : bubbles.slice(0, MAX_BUBBLES)
   const hiddenCount = bubbles.length - shownBubbles.length
 
   return (
-    <div className={`tv-grid ${weekOpen ? 'week' : ''}`}>
+    <div id="today-view" className={`tv-grid ${weekOpen ? 'week' : ''}`}>
       <style>{CSS}</style>
 
       <section className="tv-col">
@@ -116,30 +119,27 @@ export default function TodayView({
           </div>
         </div>
 
-        {bubbles.length > 0 && !weekOpen && (
+        {!weekOpen && (
           <p className="tv-hint">
-            Vòng tròn đỏ là việc đã qua giờ mà chưa xong. Bấm để xem, kéo vào một
-            khung giờ để dời lịch.
+            {bubbles.length > 0 && 'Vòng tròn đỏ là việc đã qua giờ mà chưa xong — bấm để xem, kéo vào timeline để dời lịch. '}
+            Kéo trên chỗ trống của timeline để tạo session mới
+            {' '}(điện thoại: giữ một chút rồi kéo).
           </p>
         )}
 
         {weekOpen ? weekView : (
           <>
-            <div className="tv-timeline">
-              {hours.map((hr) => (
-                <HourSlot key={hr} hour={hr} nowMin={nowMin}
-                          items={onTimeline.filter((i) => Math.floor(i._s / 60) === hr)}
-                          selKey={selected?.key} onSelect={setSelKey}
-                          onToggle={onToggle} onEdit={onEdit} />
-              ))}
-            </div>
+            <TimeGrid startH={startH} endH={endH} nowMin={nowMin}
+                      sessions={onTimeline} selKey={selected?.key}
+                      onSelect={setSelKey} onToggle={onToggle} onEdit={onEdit}
+                      onCreate={onCreate} />
 
             <Zone id="slot@none" label="Không đặt giờ" armed={dragActive}>
               {untimed.length === 0
                 ? <span className="tv-empty">Thả vào đây để làm hôm nay, không đặt giờ</span>
                 : untimed.map((it) => (
-                  <Session key={it.key} item={it} selected={selected?.key === it.key}
-                           onSelect={setSelKey} onToggle={onToggle} onEdit={onEdit} />
+                  <UntimedRow key={it.key} item={it} selected={selected?.key === it.key}
+                              onSelect={setSelKey} onToggle={onToggle} onEdit={onEdit} />
                 ))}
             </Zone>
 
@@ -152,10 +152,8 @@ export default function TodayView({
 
       {!weekOpen && (
         <section className="tv-col tv-notes">
-          <div className="tv-head">
-            <div className="eyebrow" style={{ margin: 0 }}>Ghi chú session</div>
-            <button type="button" className="btn ghost" style={{ marginLeft: 'auto' }}
-                    onClick={() => setJournalOpen(true)}>
+          <div className="tv-head" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" className="btn ghost" onClick={() => setJournalOpen(true)}>
               Nhật ký hôm nay{journalByDate[iso(today)] ? ' •' : ''}
             </button>
           </div>
@@ -163,7 +161,8 @@ export default function TodayView({
           {selected ? (
             <NotePanel key={selected.key} item={selected}
                        isCurrent={selected.key === current?.key}
-                       onToggle={onToggle} onEdit={onEdit} onSave={onSaveNote} />
+                       onToggle={onToggle} onEdit={onEdit} onSave={onSaveNote}
+                       onSetDuration={onSetDuration} />
           ) : (
             <div className="tv-placeholder">
               <p style={{ margin: 0 }}>Không có session nào đang diễn ra.</p>
@@ -192,65 +191,252 @@ export default function TodayView({
   )
 }
 
-/* ------------------------------- TIMELINE ------------------------------- */
+/* ------------------------------- TIME GRID ------------------------------ */
 
-function HourSlot({ hour, items, nowMin, selKey, onSelect, onToggle, onEdit }) {
-  const { setNodeRef, isOver } = useDroppable({ id: `slot@${pad(hour)}00` })
-  const isNowHour = Math.floor(nowMin / 60) === hour
-  const past = hour * 60 + 59 < nowMin
+/**
+ * Lưới giờ: session đặt tuyệt đối theo giờ bắt đầu, cao theo thời lượng.
+ * Mỗi 15 phút là một chỗ thả (slot@HHMM) cho kéo thả session/bong bóng.
+ * Kéo trên chỗ trống (chuột: kéo ngay; cảm ứng: giữ ~0,35s rồi kéo) để
+ * vẽ một session mới; bấm/chạm nhanh = session 30 phút tại đó.
+ */
+function TimeGrid({ startH, endH, nowMin, sessions, selKey, onSelect, onToggle, onEdit, onCreate }) {
+  const scrollRef = useRef(null)
+  const gridRef = useRef(null)
+  const press = useRef(null)          // thao tác đang diễn ra trên lưới
+  const [draft, setDraft] = useState(null)   // { a, b, phase: 'drag' | 'name' }
+
+  const base = startH * 60
+  const total = (endH - startH) * 60
+  const y = (m) => (m - base) * PX
+  const minAt = (clientY) => {
+    const r = gridRef.current.getBoundingClientRect()
+    return Math.max(base, Math.min(base + total, base + (clientY - r.top) / PX))
+  }
+
+  // Mở trang: cuộn timeline tới quanh giờ hiện tại
+  useEffect(() => {
+    const el = scrollRef.current
+    if (el) el.scrollTop = Math.max(0, y(nowMin) - 90)
+  }, [])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Khi đang vẽ bằng cảm ứng: chặn cuộn trang (cần listener passive:false)
+  useEffect(() => {
+    const el = gridRef.current
+    if (!el) return
+    const block = (e) => { if (press.current?.drawing) e.preventDefault() }
+    el.addEventListener('touchmove', block, { passive: false })
+    return () => el.removeEventListener('touchmove', block)
+  }, [])
+
+  const startDraw = (m) => {
+    press.current.drawing = true
+    setDraft({ a: floor15(m), b: floor15(m) + 15, phase: 'drag' })
+  }
+
+  const onPointerDown = (e) => {
+    if (e.button !== undefined && e.button !== 0) return
+    if (e.target.closest('.tv-block, .tv-quick')) return
+    // Đang đặt tên một session mới mà chạm ra ngoài → huỷ, không tạo thêm
+    if (draft?.phase === 'name') { setDraft(null); return }
+    const m = minAt(e.clientY)
+    press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, m, drawing: false, timer: null }
+    if (e.pointerType === 'mouse') {
+      e.currentTarget.setPointerCapture(e.pointerId)
+      startDraw(m)
+    } else {
+      press.current.timer = setTimeout(() => {
+        if (!press.current) return
+        startDraw(press.current.m)
+        navigator.vibrate?.(10)
+      }, 350)
+    }
+  }
+
+  const onPointerMove = (e) => {
+    const p = press.current
+    if (!p || p.id !== e.pointerId) return
+    if (!p.drawing) {
+      // Ngón tay di chuyển trước khi giữ đủ lâu → người dùng đang cuộn
+      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8) {
+        clearTimeout(p.timer); press.current = null
+      }
+      return
+    }
+    const m = minAt(e.clientY)
+    const a = floor15(Math.min(p.m, m))
+    const b = Math.max(a + 15, ceil15(Math.max(p.m, m)))
+    setDraft({ a, b, phase: 'drag' })
+  }
+
+  const onPointerUp = (e) => {
+    const p = press.current
+    if (!p || p.id !== e.pointerId) return
+    clearTimeout(p.timer)
+    press.current = null
+    const moved = Math.abs(e.clientY - p.y) > 6
+    setDraft((d) => {
+      // Bấm/chạm nhanh (không kéo) → session mặc định 30 phút
+      if (!d || !moved) return { a: floor15(p.m), b: floor15(p.m) + 30, phase: 'name' }
+      return { ...d, phase: 'name' }
+    })
+  }
+
+  const onPointerCancel = () => {
+    if (press.current) clearTimeout(press.current.timer)
+    if (press.current?.drawing) setDraft(null)
+    press.current = null
+  }
+
+  const lanes = layoutLanes(sessions)
+  const hours = []
+  for (let hr = startH; hr < endH; hr++) hours.push(hr)
+  const slots = []
+  for (let m = base; m < base + total; m += 15) slots.push(m)
+
   return (
-    <div ref={setNodeRef} className={`tv-slot ${isOver ? 'over' : ''} ${past ? 'past' : ''}`}>
-      <div className="tv-hour">{pad(hour)}:00</div>
-      <div className="tv-slot-body">
-        {isNowHour && (
-          <div className="tv-now" style={{ top: `${((nowMin % 60) / 60) * 100}%` }}>
-            <span>{hhmm(nowMin)}</span>
+    <div ref={scrollRef} className="tv-scroll">
+      <div ref={gridRef} className="tv-tgrid" style={{ height: total * PX }}
+           onPointerDown={onPointerDown} onPointerMove={onPointerMove}
+           onPointerUp={onPointerUp} onPointerCancel={onPointerCancel}
+           onContextMenu={(e) => e.preventDefault()}>
+
+        {slots.map((m) => <SlotStrip key={m} min={m} top={y(m)} />)}
+
+        {hours.map((hr) => (
+          <div key={hr} className={`tv-hourline ${hr * 60 + 60 <= nowMin ? 'past' : ''}`}
+               style={{ top: y(hr * 60) }}>
+            <span>{pad(hr)}:00</span>
           </div>
-        )}
-        {items.map((it) => (
-          <Session key={it.key} item={it} selected={selKey === it.key}
-                   onSelect={onSelect} onToggle={onToggle} onEdit={onEdit} />
         ))}
+
+        {nowMin >= base && nowMin <= base + total && (
+          <div className="tv-now" style={{ top: y(nowMin) }}><span>{hhmm(nowMin)}</span></div>
+        )}
+
+        {sessions.map((it) => (
+          <Block key={it.key} item={it} top={y(it._s)} lane={lanes[it.key]}
+                 selected={selKey === it.key} onSelect={onSelect}
+                 onToggle={onToggle} onEdit={onEdit} />
+        ))}
+
+        {draft && (
+          <QuickCreate draft={draft} top={y(draft.a)} height={(draft.b - draft.a) * PX}
+                       onCancel={() => setDraft(null)}
+                       onSubmit={async (title) => {
+                         await onCreate({ title, start: draft.a, duration: draft.b - draft.a })
+                         setDraft(null)
+                       }} />
+        )}
       </div>
     </div>
   )
 }
 
-function Session({ item, selected, onSelect, onToggle, onEdit }) {
+function SlotStrip({ min, top }) {
+  const { setNodeRef, isOver } = useDroppable({ id: `slot@${hhmm(min).replace(':', '')}` })
+  return (
+    <div ref={setNodeRef} className={`tv-strip ${isOver ? 'over' : ''}`}
+         style={{ top, height: 15 * PX }}>
+      {isOver && <span>{hhmm(min)}</span>}
+    </div>
+  )
+}
+
+function Block({ item, top, lane = { lane: 0, lanes: 1 }, selected, onSelect, onToggle, onEdit }) {
   const canDrag = item.type !== 'habit' && !item.done
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: `tl:${item.id}`, disabled: !canDrag,
   })
-  const missed = item._state === 'late'   // chỉ còn habit lỡ giờ ở lại timeline
+  const dur = durationOf(item)
+  const h = Math.max(22, dur * PX - 2)
+  const w = `(100% - ${GUTTER + 4}px) / ${lane.lanes}`
   return (
     <div ref={setNodeRef} role="button" tabIndex={0}
-         className={['tv-sess', item._state, missed ? 'missed' : '', selected ? 'sel' : ''].join(' ')}
-         style={{ opacity: isDragging ? 0.35 : 1 }}
+         className={['tv-block', item._state, selected ? 'sel' : '', canDrag ? 'grab' : ''].join(' ')}
+         style={{
+           top, height: h,
+           left: `calc(${GUTTER}px + ${w} * ${lane.lane})`,
+           width: `calc(${w} - 3px)`,
+           opacity: isDragging ? 0.35 : 1,
+         }}
+         title={`${item.start_time.slice(0, 5)}–${hhmm(item._e % 1440)} · ${item.title}`}
          onClick={() => onSelect(item.key)}
          onDoubleClick={() => onEdit(item)}
-         onKeyDown={(e) => { if (e.key === 'Enter') onSelect(item.key) }}>
+         onKeyDown={(e) => { if (e.key === 'Enter') onSelect(item.key) }}
+         {...(canDrag ? { ...listeners, ...attributes } : {})}>
       <button type="button" className="tick" data-on={String(!!item.done)}
               aria-label={item.done ? 'Bỏ đánh dấu hoàn thành' : 'Đánh dấu hoàn thành'}
               onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
               onClick={(e) => { e.stopPropagation(); onToggle(item, !item.done) }} />
-      {item.start_time && (
-        // Kéo ở ô giờ để dời session sang khung giờ khác
-        <span className={`tv-time ${canDrag ? 'grip' : ''}`}
-              title={canDrag ? 'Kéo để dời giờ' : undefined}
-              {...(canDrag ? { ...listeners, ...attributes } : {})}>
-          {item.start_time.slice(0, 5)}
-        </span>
+      <div className="tv-block-text">
+        <div className="tv-title">
+          {ICON[item.type] && <span aria-hidden className="tv-icon">{ICON[item.type]}</span>}
+          {item.title}
+        </div>
+        {h >= 40 && (
+          <div className="tv-sub">{item.start_time.slice(0, 5)}–{hhmm(item._e % 1440)}</div>
+        )}
+      </div>
+      {item._state === 'current' && <span className="tv-badge">Đang diễn ra</span>}
+    </div>
+  )
+}
+
+function QuickCreate({ draft, top, height, onSubmit, onCancel }) {
+  const [title, setTitle] = useState('')
+  const [busy, setBusy] = useState(false)
+  const naming = draft.phase === 'name'
+  const submit = async (e) => {
+    e.preventDefault()
+    if (!title.trim() || busy) return
+    setBusy(true)
+    try { await onSubmit(title.trim()) } finally { setBusy(false) }
+  }
+  return (
+    <>
+      <div className="tv-ghost" style={{ top, height: Math.max(height, 14) }}>
+        {hhmm(draft.a)}–{hhmm(draft.b)} · {durText(draft.b - draft.a)}
+      </div>
+      {naming && (
+        <form className="tv-quick" style={{ top: top + Math.max(height, 14) + 4 }}
+              onSubmit={submit}>
+          <input className="field" autoFocus placeholder="Tên session…"
+                 value={title} onChange={(e) => setTitle(e.target.value)}
+                 onKeyDown={(e) => { if (e.key === 'Escape') onCancel() }} />
+          <button type="submit" className="btn primary" disabled={busy || !title.trim()}
+                  aria-label="Tạo session">✓</button>
+          <button type="button" className="btn ghost" onClick={onCancel} aria-label="Huỷ">×</button>
+        </form>
       )}
+    </>
+  )
+}
+
+function UntimedRow({ item, selected, onSelect, onToggle, onEdit }) {
+  const canDrag = item.type !== 'habit' && !item.done
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+    id: `tl:${item.id}`, disabled: !canDrag,
+  })
+  return (
+    <div ref={setNodeRef} role="button" tabIndex={0}
+         className={['tv-sess', item._state, selected ? 'sel' : '', canDrag ? 'grab' : ''].join(' ')}
+         style={{ opacity: isDragging ? 0.35 : 1 }}
+         onClick={() => onSelect(item.key)}
+         onDoubleClick={() => onEdit(item)}
+         onKeyDown={(e) => { if (e.key === 'Enter') onSelect(item.key) }}
+         {...(canDrag ? { ...listeners, ...attributes } : {})}>
+      <button type="button" className="tick" data-on={String(!!item.done)}
+              aria-label={item.done ? 'Bỏ đánh dấu hoàn thành' : 'Đánh dấu hoàn thành'}
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onClick={(e) => { e.stopPropagation(); onToggle(item, !item.done) }} />
       <span className="tv-title">
         {ICON[item.type] && <span aria-hidden className="tv-icon">{ICON[item.type]}</span>}
         {item.title}
       </span>
-      {item._state === 'current' && <span className="tv-badge">Đang diễn ra</span>}
-      {missed && <span className="tv-badge danger">Bỏ lỡ</span>}
-      {!item.start_time && canDrag && (
-        <span className="tv-time grip" title="Kéo vào khung giờ để đặt giờ"
-              {...listeners} {...attributes}>⋮⋮</span>
-      )}
     </div>
   )
 }
@@ -268,17 +454,26 @@ function Zone({ id, label, armed, children }) {
 /* -------------------------------- BUBBLE -------------------------------- */
 
 function Bubble({ item, index, selected, onSelect }) {
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: `bb:${item.id}` })
+  // Habit lỡ giờ không dời lịch được → bong bóng chỉ bấm để xem / đánh dấu xong
+  const canDrag = item.type !== 'habit'
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+    id: `bb:${item.id}`, disabled: !canDrag,
+  })
   const when = item._state === 'overdue'
     ? 'Quá hạn'
     : `Hôm nay ${item.start_time?.slice(0, 5) ?? ''}`
   return (
     <button ref={setNodeRef} type="button"
-            className={`tv-bubble ${item._state === 'late' ? 'today' : ''} ${selected ? 'sel' : ''}`}
+            className={[
+              'tv-bubble',
+              item._state === 'late' ? 'today' : '',
+              item.type === 'habit' ? 'habit' : '',
+              selected ? 'sel' : '',
+            ].join(' ')}
             style={{ animationDelay: `${(index % 5) * 0.4}s`, opacity: isDragging ? 0.3 : 1 }}
             title={`${item.title} · ${when}`} aria-label={`${item.title} · ${when}`}
             onClick={onSelect}
-            {...listeners} {...attributes}>
+            {...(canDrag ? { ...listeners, ...attributes } : {})}>
       {initials(item.title)}
     </button>
   )
@@ -286,7 +481,7 @@ function Bubble({ item, index, selected, onSelect }) {
 
 /* ------------------------------ NOTE PANEL ------------------------------ */
 
-function NotePanel({ item, isCurrent, onToggle, onEdit, onSave }) {
+function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration }) {
   const [text, setText] = useState(item.note ?? '')
   const [status, setStatus] = useState('')       // '' | dirty | saving | saved | error
   const saved = useRef(item.note ?? '')
@@ -333,10 +528,12 @@ function NotePanel({ item, isCurrent, onToggle, onEdit, onSave }) {
   }
 
   const state = item._state
-  const meta = [
-    item.start_time?.slice(0, 5),
-    isCurrent ? STATE_LABEL.current : STATE_LABEL[state],
-  ].filter(Boolean).join(' · ')
+  const dur = durationOf(item)
+  const range = item.start_time
+    ? `${item.start_time.slice(0, 5)}–${hhmm((item._e ?? 0) % 1440)}`
+    : null
+  const meta = [range, isCurrent ? STATE_LABEL.current : STATE_LABEL[state]]
+    .filter(Boolean).join(' · ')
 
   return (
     <div style={{ display: 'grid', gap: 10 }}>
@@ -366,8 +563,17 @@ function NotePanel({ item, isCurrent, onToggle, onEdit, onSave }) {
         )}
       </div>
 
+      <div className="tv-durs">
+        <span className="eyebrow" style={{ marginRight: 4 }}>Thời lượng</span>
+        {DURATIONS.map((m) => (
+          <button key={m} type="button" className={`tv-chip ${m === dur ? 'on' : ''}`}
+                  onClick={() => m !== dur && onSetDuration?.(item, m)}>
+            {durText(m)}
+          </button>
+        ))}
+      </div>
+
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span className="eyebrow">Ghi chú / cập nhật trạng thái</span>
         <span className="card-meta" style={{ marginLeft: 'auto' }}>
           {status === 'saving' ? 'Đang lưu…'
             : status === 'saved' ? 'Đã lưu'
@@ -382,10 +588,10 @@ function NotePanel({ item, isCurrent, onToggle, onEdit, onSave }) {
                 onChange={(e) => change(e.target.value)}
                 onBlur={() => { clearTimeout(timer.current); save(latest.current) }} />
 
-      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
         <button type="button" className="btn ghost" onClick={addUpdate}>+ Cập nhật kèm giờ</button>
         {item.type === 'habit' && (
-          <span className="card-meta">Ghi chú dùng chung cho mọi lần của habit này.</span>
+          <span className="card-meta">Ghi chú và thời lượng dùng chung cho mọi lần của habit này.</span>
         )}
       </div>
     </div>
@@ -413,38 +619,51 @@ const CSS = `
 @media (min-width:760px){.tv-notes{position:sticky;top:12px}}
 .tv-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
 .tv-tools{margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-.tv-hint{font-size:12px;opacity:.65;margin:0 0 10px}
+.tv-hint{font-size:12px;opacity:.6;margin:0 0 10px}
 .tv-bubbles{display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:flex-end;padding:4px 2px}
-.tv-bubble{width:38px;height:38px;border-radius:50%;border:2px solid var(--danger);background:var(--surface);color:var(--danger);font-family:inherit;font-weight:700;font-size:12px;letter-spacing:.02em;display:grid;place-items:center;padding:0;cursor:grab;touch-action:none;user-select:none;box-shadow:0 6px 14px rgba(0,0,0,.14);animation:tv-float 3.2s ease-in-out infinite}
+.tv-bubble{width:38px;height:38px;border-radius:50%;border:2px solid var(--danger);background:var(--surface);color:var(--danger);font-family:inherit;font-weight:700;font-size:12px;letter-spacing:.02em;display:grid;place-items:center;padding:0;cursor:grab;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;box-shadow:0 6px 14px rgba(0,0,0,.14);animation:tv-float 3.2s ease-in-out infinite}
 .tv-bubble.today{border-style:dashed}
+.tv-bubble.habit{cursor:pointer;border-radius:12px}
 .tv-bubble.sel{background:var(--danger);color:#fff}
 .tv-bubble.more{border-color:var(--rule);color:var(--ink);cursor:pointer;animation:none}
-.tv-bubble:active{cursor:grabbing}
 @keyframes tv-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
 @media (prefers-reduced-motion:reduce){.tv-bubble{animation:none}}
-.tv-timeline{display:flex;flex-direction:column}
-.tv-slot{display:grid;grid-template-columns:46px minmax(0,1fr);min-height:30px;border-top:1px solid var(--rule-soft);border-radius:6px;transition:background .15s}
-.tv-slot.over,.tv-zone.over{background:color-mix(in srgb,var(--tv-accent) 14%,transparent)}
-.tv-slot.past .tv-hour{opacity:.35}
-.tv-hour{font-size:11px;opacity:.65;padding-top:4px;font-variant-numeric:tabular-nums}
-.tv-slot-body{position:relative;display:flex;flex-direction:column;gap:6px;padding:4px 0}
-.tv-now{position:absolute;left:-8px;right:0;height:0;border-top:2px solid var(--danger);z-index:2;pointer-events:none}
-.tv-now span{position:absolute;left:-40px;top:-8px;font-size:10px;font-weight:700;color:var(--danger);background:var(--surface);padding:0 3px;border-radius:4px}
-.tv-sess{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--surface);color:var(--ink);cursor:pointer;min-width:0;position:relative;z-index:1}
-.tv-sess.current{border-color:var(--tv-accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--tv-accent) 25%,transparent)}
+.tv-scroll{max-height:68vh;overflow-y:auto;overscroll-behavior:contain;border-radius:8px}
+.tv-tgrid{position:relative;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:crosshair}
+.tv-strip{position:absolute;left:${GUTTER}px;right:0;border-radius:4px;pointer-events:none}
+.tv-strip.over{background:color-mix(in srgb,var(--tv-accent) 18%,transparent)}
+.tv-strip span{font-size:10px;font-weight:700;color:var(--tv-accent);padding-left:4px}
+.tv-hourline{position:absolute;left:0;right:0;border-top:1px solid var(--rule-soft);pointer-events:none}
+.tv-hourline span{position:absolute;left:0;top:2px;font-size:11px;opacity:.65;font-variant-numeric:tabular-nums}
+.tv-hourline.past span{opacity:.3}
+.tv-now{position:absolute;left:${GUTTER - 6}px;right:0;height:0;border-top:2px solid var(--danger);z-index:3;pointer-events:none}
+.tv-now span{position:absolute;left:-${GUTTER - 4}px;top:-8px;font-size:10px;font-weight:700;color:var(--danger);background:var(--surface);padding:0 3px;border-radius:4px}
+.tv-block{position:absolute;display:flex;align-items:flex-start;gap:6px;padding:3px 6px;border:1px solid var(--rule);border-left:3px solid var(--tv-accent);border-radius:6px;background:var(--surface);color:var(--ink);cursor:pointer;overflow:hidden;z-index:2;box-sizing:border-box;-webkit-touch-callout:none}
+.tv-block.grab{touch-action:manipulation}
+.tv-block .tick{flex:0 0 auto;transform:scale(.8);transform-origin:left center;margin-top:1px}
+.tv-block.current{box-shadow:0 0 0 2px color-mix(in srgb,var(--tv-accent) 30%,transparent)}
+.tv-block.done{opacity:.55}
+.tv-block.done .tv-title{text-decoration:line-through}
+.tv-block.sel{outline:2px solid var(--tv-accent);outline-offset:1px;z-index:4}
+.tv-block-text{flex:1;min-width:0}
+.tv-block .tv-title{font-size:13px;line-height:1.3}
+.tv-sub{font-size:11px;opacity:.6;font-variant-numeric:tabular-nums}
+.tv-ghost{position:absolute;left:${GUTTER}px;right:0;border:2px dashed var(--tv-accent);border-radius:6px;background:color-mix(in srgb,var(--tv-accent) 14%,transparent);font-size:11px;font-weight:700;color:var(--tv-accent);padding:2px 6px;z-index:5;pointer-events:none;box-sizing:border-box}
+.tv-quick{position:absolute;left:${GUTTER}px;right:0;display:flex;gap:6px;z-index:6;background:var(--surface);padding:6px;border:1px solid var(--rule);border-radius:8px;box-shadow:0 8px 20px rgba(0,0,0,.16);cursor:auto}
+.tv-quick .field{flex:1;min-width:0}
+.tv-sess{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--surface);color:var(--ink);cursor:pointer;min-width:0}
 .tv-sess.done .tv-title{text-decoration:line-through;opacity:.5}
-.tv-sess.missed{border-color:var(--danger)}
-.tv-sess.missed .tv-title{color:var(--danger)}
 .tv-sess.sel{outline:2px solid var(--tv-accent);outline-offset:1px}
-.tv-time{font-size:12px;font-variant-numeric:tabular-nums;opacity:.75;padding:2px 4px;border-radius:4px;flex:0 0 auto}
-.tv-time.grip{cursor:grab;touch-action:none;background:var(--rule-soft)}
 .tv-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tv-icon{margin-right:5px;opacity:.55;font-size:.85em}
 .tv-badge{font-size:10px;font-weight:700;padding:2px 7px;border-radius:99px;background:var(--tv-accent);color:#fff;flex:0 0 auto}
-.tv-badge.danger{background:var(--danger)}
 .tv-zone{margin-top:12px;border:1px dashed var(--rule);border-radius:8px;padding:8px 10px;transition:border-color .15s,background .15s}
 .tv-zone.armed{border-color:var(--tv-accent)}
+.tv-zone.over{background:color-mix(in srgb,var(--tv-accent) 14%,transparent)}
 .tv-empty{font-size:12px;opacity:.55}
 .tv-placeholder{display:grid;gap:10px;justify-items:start;padding:8px 0}
+.tv-durs{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.tv-chip{font:inherit;font-size:12px;padding:3px 10px;border-radius:99px;border:1px solid var(--rule);background:transparent;color:var(--ink);cursor:pointer}
+.tv-chip.on{background:var(--tv-accent);border-color:var(--tv-accent);color:#fff}
 .tv-note{min-height:200px;resize:vertical;line-height:1.5}
 `

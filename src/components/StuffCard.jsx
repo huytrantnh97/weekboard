@@ -4,7 +4,8 @@ import { dateText, iso } from '../lib/dates'
 const ICON = { task: '', event: '◆', habit: '↻' }
 
 /**
- * Stuff có giờ, nằm đúng ngày HÔM NAY, chưa xong, mà giờ đó đã qua → "quá giờ".
+ * Stuff có giờ, nằm đúng ngày HÔM NAY, chưa xong, mà đã hết thời lượng
+ * (giờ bắt đầu + duration_min, mặc định 30 phút) → "quá giờ".
  * Chỉ xét khi biết chắc ngày: habit (occurrence_date), việc đã xếp ngày
  * (planned_date) hoặc việc một ngày. Việc nằm trong khoảng ngày mà chưa xếp
  * thì không biết nó "thuộc" ngày nào nên không tô đỏ.
@@ -16,7 +17,8 @@ export function isLateToday(item, now = new Date()) {
     : (item.planned_date || (item.date_mode === 'single' ? item.start_date : null))
   if (!day || day !== iso(now)) return false
   const [h, m] = item.start_time.split(':').map(Number)
-  return h * 60 + m < now.getHours() * 60 + now.getMinutes()
+  const dur = Number(item.duration_min) > 0 ? Number(item.duration_min) : 30
+  return h * 60 + m + dur <= now.getHours() * 60 + now.getMinutes()
 }
 
 /** Cập nhật mỗi 30 giây, chỉ khi stuff có giờ — để thẻ tự chuyển đỏ khi giờ trôi qua. */
