@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useDraggable, useDroppable } from '@dnd-kit/core'
-import { addDays, format, getISODay } from 'date-fns'
+import { format, getISODay } from 'date-fns'
 import { DAY_LABEL, iso } from '../lib/dates'
 import {
   classify, layoutLanes, durationOf, hhmm, initials, pad, floor15, ceil15,
@@ -48,7 +48,7 @@ const durText = (m) => (m < 60 ? `${m} phút` : m % 60 ? `${Math.floor(m / 60)}g
 export default function TodayView({
   today, items, overdue = [], weekView,
   onToggle, onEdit, onAdd, onCreate, onSaveNote, onSetDuration,
-  journalByDate = {}, onJournalChange, dragActive = false,
+  journalByDate = {}, onJournalChange,
 }) {
   const now = useNow()
   const nowMin = now.getHours() * 60 + now.getMinutes()
@@ -59,22 +59,31 @@ export default function TodayView({
 
   const { timed, untimed } = useMemo(() => classify(items, nowMin), [items, nowMin])
 
-  // Hết thời lượng mà chưa xong → rời timeline, thành bong bóng (mọi loại).
+  // Bong bóng = việc cần xếp vào timeline:
+  //   đỏ  — hết thời lượng mà chưa xong (mọi loại), hoặc quá hạn từ ngày trước
+  //   xanh — việc hôm nay chưa đặt giờ
   const onTimeline = timed.filter((i) => i._state !== 'late')
   const bubbles = [
     ...timed.filter((i) => i._state === 'late'),
     ...overdue.map((s) => ({ ...s, key: `od-${s.id}`, _state: 'overdue' })),
+    ...untimed.filter((i) => !i.done),
   ]
 
   const current = onTimeline.find((i) => i._state === 'current')
   const next = onTimeline.find((i) => i._state === 'upcoming')
-  const all = [...onTimeline, ...untimed, ...bubbles]
+  const all = [...onTimeline, ...bubbles]
   const selected = (selKey && all.find((i) => i.key === selKey)) || current || null
 
   // Khung giờ hiển thị: tối thiểu 7:00–23:00, nới theo session và giờ hiện tại
   const startH = Math.min(7, Math.floor(nowMin / 60), ...onTimeline.map((i) => Math.floor(i._s / 60)))
   const endH = Math.min(24, Math.max(23, Math.ceil((nowMin + 60) / 60),
     ...onTimeline.map((i) => Math.ceil(i._e / 60))))
+
+  const journalButton = (
+    <button type="button" className="btn ghost" onClick={() => setJournalOpen(true)}>
+      Nhật ký hôm nay{journalByDate[iso(today)] ? ' •' : ''}
+    </button>
+  )
 
   const shownBubbles = showAllBubbles ? bubbles : bubbles.slice(0, MAX_BUBBLES)
   const hiddenCount = bubbles.length - shownBubbles.length
@@ -121,58 +130,40 @@ export default function TodayView({
 
         {!weekOpen && (
           <p className="tv-hint">
-            {bubbles.length > 0 && 'Vòng tròn đỏ là việc đã qua giờ mà chưa xong — bấm để xem, kéo vào timeline để dời lịch. '}
+            {bubbles.length > 0 && 'Vòng tròn đỏ: việc đã qua giờ hoặc quá hạn; vòng xanh: việc hôm nay chưa đặt giờ — bấm để xem, kéo vào timeline để xếp giờ. '}
             Kéo trên chỗ trống của timeline để tạo session mới
             {' '}(điện thoại: giữ một chút rồi kéo).
           </p>
         )}
 
         {weekOpen ? weekView : (
-          <>
             <TimeGrid startH={startH} endH={endH} nowMin={nowMin}
                       sessions={onTimeline} selKey={selected?.key}
                       onSelect={setSelKey} onToggle={onToggle} onEdit={onEdit}
                       onCreate={onCreate} />
-
-            <Zone id="slot@none" label="Không đặt giờ" armed={dragActive}>
-              {untimed.length === 0
-                ? <span className="tv-empty">Thả vào đây để làm hôm nay, không đặt giờ</span>
-                : untimed.map((it) => (
-                  <UntimedRow key={it.key} item={it} selected={selected?.key === it.key}
-                              onSelect={setSelKey} onToggle={onToggle} onEdit={onEdit} />
-                ))}
-            </Zone>
-
-            <Zone id={iso(addDays(today, 1))} label="Ngày mai" armed={dragActive}>
-              {dragActive && <span className="tv-empty">Thả vào đây để dời sang ngày mai</span>}
-            </Zone>
-          </>
         )}
       </section>
 
       {!weekOpen && (
         <section className="tv-col tv-notes">
-          <div className="tv-head" style={{ justifyContent: 'flex-end' }}>
-            <button type="button" className="btn ghost" onClick={() => setJournalOpen(true)}>
-              Nhật ký hôm nay{journalByDate[iso(today)] ? ' •' : ''}
-            </button>
-          </div>
-
           {selected ? (
             <NotePanel key={selected.key} item={selected}
                        isCurrent={selected.key === current?.key}
                        onToggle={onToggle} onEdit={onEdit} onSave={onSaveNote}
-                       onSetDuration={onSetDuration} />
+                       onSetDuration={onSetDuration} journalButton={journalButton} />
           ) : (
             <div className="tv-placeholder">
-              <p style={{ margin: 0 }}>Không có session nào đang diễn ra.</p>
-              {next && (
-                <button type="button" className="btn ghost" onClick={() => setSelKey(next.key)}>
-                  Tiếp theo · {next.start_time.slice(0, 5)} {next.title}
-                </button>
-              )}
+              <h2 style={{ margin: 0 }}>Không có session nào đang diễn ra</h2>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {next && (
+                  <button type="button" className="btn" onClick={() => setSelKey(next.key)}>
+                    Tiếp theo · {next.start_time.slice(0, 5)} {next.title}
+                  </button>
+                )}
+                {journalButton}
+              </div>
               <p className="card-meta" style={{ margin: 0 }}>
-                Bấm vào một session bên timeline để xem và ghi chú.
+                Bấm vào một session hoặc vòng tròn để xem và ghi chú.
               </p>
             </div>
           )}
@@ -414,43 +405,6 @@ function QuickCreate({ draft, top, height, onSubmit, onCancel }) {
   )
 }
 
-function UntimedRow({ item, selected, onSelect, onToggle, onEdit }) {
-  const canDrag = item.type !== 'habit' && !item.done
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
-    id: `tl:${item.id}`, disabled: !canDrag,
-  })
-  return (
-    <div ref={setNodeRef} role="button" tabIndex={0}
-         className={['tv-sess', item._state, selected ? 'sel' : '', canDrag ? 'grab' : ''].join(' ')}
-         style={{ opacity: isDragging ? 0.35 : 1 }}
-         onClick={() => onSelect(item.key)}
-         onDoubleClick={() => onEdit(item)}
-         onKeyDown={(e) => { if (e.key === 'Enter') onSelect(item.key) }}
-         {...(canDrag ? { ...listeners, ...attributes } : {})}>
-      <button type="button" className="tick" data-on={String(!!item.done)}
-              aria-label={item.done ? 'Bỏ đánh dấu hoàn thành' : 'Đánh dấu hoàn thành'}
-              onPointerDown={(e) => e.stopPropagation()}
-              onMouseDown={(e) => e.stopPropagation()}
-              onTouchStart={(e) => e.stopPropagation()}
-              onClick={(e) => { e.stopPropagation(); onToggle(item, !item.done) }} />
-      <span className="tv-title">
-        {ICON[item.type] && <span aria-hidden className="tv-icon">{ICON[item.type]}</span>}
-        {item.title}
-      </span>
-    </div>
-  )
-}
-
-function Zone({ id, label, armed, children }) {
-  const { setNodeRef, isOver } = useDroppable({ id })
-  return (
-    <div ref={setNodeRef} className={`tv-zone ${armed ? 'armed' : ''} ${isOver ? 'over' : ''}`}>
-      <div className="eyebrow" style={{ marginBottom: 6 }}>{label}</div>
-      <div style={{ display: 'grid', gap: 6 }}>{children}</div>
-    </div>
-  )
-}
-
 /* -------------------------------- BUBBLE -------------------------------- */
 
 function Bubble({ item, index, selected, onSelect }) {
@@ -459,14 +413,15 @@ function Bubble({ item, index, selected, onSelect }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: `bb:${item.id}`, disabled: !canDrag,
   })
-  const when = item._state === 'overdue'
-    ? 'Quá hạn'
-    : `Hôm nay ${item.start_time?.slice(0, 5) ?? ''}`
+  const when = item._state === 'overdue' ? 'Quá hạn'
+    : item._state === 'open' ? 'Hôm nay · chưa đặt giờ'
+    : `Hôm nay ${item.start_time?.slice(0, 5) ?? ''} · đã qua giờ`
   return (
     <button ref={setNodeRef} type="button"
             className={[
               'tv-bubble',
               item._state === 'late' ? 'today' : '',
+              item._state === 'open' ? 'untimed' : '',
               item.type === 'habit' ? 'habit' : '',
               selected ? 'sel' : '',
             ].join(' ')}
@@ -481,7 +436,7 @@ function Bubble({ item, index, selected, onSelect }) {
 
 /* ------------------------------ NOTE PANEL ------------------------------ */
 
-function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration }) {
+function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration, journalButton }) {
   const [text, setText] = useState(item.note ?? '')
   const [status, setStatus] = useState('')       // '' | dirty | saving | saved | error
   const saved = useRef(item.note ?? '')
@@ -561,6 +516,7 @@ function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration })
           <a className="btn ghost" href={item.link} target="_blank" rel="noopener noreferrer"
              title={item.link}>Mở link ↗</a>
         )}
+        {journalButton}
       </div>
 
       <div className="tv-durs">
@@ -573,15 +529,6 @@ function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration })
         ))}
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span className="card-meta" style={{ marginLeft: 'auto' }}>
-          {status === 'saving' ? 'Đang lưu…'
-            : status === 'saved' ? 'Đã lưu'
-            : status === 'error' ? <span style={{ color: 'var(--danger)' }}>Lưu lỗi — thử lại</span>
-            : ''}
-        </span>
-      </div>
-
       <textarea ref={area} className="field tv-note" rows={10}
                 placeholder="Đang làm tới đâu, vướng gì, bước tiếp theo…"
                 value={text}
@@ -590,10 +537,16 @@ function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration })
 
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
         <button type="button" className="btn ghost" onClick={addUpdate}>+ Cập nhật kèm giờ</button>
-        {item.type === 'habit' && (
-          <span className="card-meta">Ghi chú và thời lượng dùng chung cho mọi lần của habit này.</span>
-        )}
+        <span className="card-meta" style={{ marginLeft: 'auto' }}>
+          {status === 'saving' ? 'Đang lưu…'
+            : status === 'saved' ? 'Đã lưu'
+            : status === 'error' ? <span style={{ color: 'var(--danger)' }}>Lưu lỗi — thử lại</span>
+            : ''}
+        </span>
       </div>
+      {item.type === 'habit' && (
+        <span className="card-meta">Ghi chú và thời lượng dùng chung cho mọi lần của habit này.</span>
+      )}
     </div>
   )
 }
@@ -624,6 +577,8 @@ const CSS = `
 .tv-bubble{width:38px;height:38px;border-radius:50%;border:2px solid var(--danger);background:var(--surface);color:var(--danger);font-family:inherit;font-weight:700;font-size:12px;letter-spacing:.02em;display:grid;place-items:center;padding:0;cursor:grab;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;box-shadow:0 6px 14px rgba(0,0,0,.14);animation:tv-float 3.2s ease-in-out infinite}
 .tv-bubble.today{border-style:dashed}
 .tv-bubble.habit{cursor:pointer;border-radius:12px}
+.tv-bubble.untimed{border-color:var(--tv-accent);color:var(--tv-accent)}
+.tv-bubble.untimed.sel{background:var(--tv-accent);color:#fff}
 .tv-bubble.sel{background:var(--danger);color:#fff}
 .tv-bubble.more{border-color:var(--rule);color:var(--ink);cursor:pointer;animation:none}
 @keyframes tv-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
@@ -651,17 +606,10 @@ const CSS = `
 .tv-ghost{position:absolute;left:${GUTTER}px;right:0;border:2px dashed var(--tv-accent);border-radius:6px;background:color-mix(in srgb,var(--tv-accent) 14%,transparent);font-size:11px;font-weight:700;color:var(--tv-accent);padding:2px 6px;z-index:5;pointer-events:none;box-sizing:border-box}
 .tv-quick{position:absolute;left:${GUTTER}px;right:0;display:flex;gap:6px;z-index:6;background:var(--surface);padding:6px;border:1px solid var(--rule);border-radius:8px;box-shadow:0 8px 20px rgba(0,0,0,.16);cursor:auto}
 .tv-quick .field{flex:1;min-width:0}
-.tv-sess{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--surface);color:var(--ink);cursor:pointer;min-width:0}
-.tv-sess.done .tv-title{text-decoration:line-through;opacity:.5}
-.tv-sess.sel{outline:2px solid var(--tv-accent);outline-offset:1px}
 .tv-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tv-icon{margin-right:5px;opacity:.55;font-size:.85em}
 .tv-badge{font-size:10px;font-weight:700;padding:2px 7px;border-radius:99px;background:var(--tv-accent);color:#fff;flex:0 0 auto}
-.tv-zone{margin-top:12px;border:1px dashed var(--rule);border-radius:8px;padding:8px 10px;transition:border-color .15s,background .15s}
-.tv-zone.armed{border-color:var(--tv-accent)}
-.tv-zone.over{background:color-mix(in srgb,var(--tv-accent) 14%,transparent)}
-.tv-empty{font-size:12px;opacity:.55}
-.tv-placeholder{display:grid;gap:10px;justify-items:start;padding:8px 0}
+.tv-placeholder{display:grid;gap:10px;justify-items:start}
 .tv-durs{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .tv-chip{font:inherit;font-size:12px;padding:3px 10px;border-radius:99px;border:1px solid var(--rule);background:transparent;color:var(--ink);cursor:pointer}
 .tv-chip.on{background:var(--tv-accent);border-color:var(--tv-accent);color:#fff}

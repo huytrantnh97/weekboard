@@ -4,9 +4,12 @@ import { DAY_LABEL } from '../lib/dates'
 import { DateField, MonthField } from './DateField'
 import ShareBox from './ShareBox'
 
+const DURATIONS = [15, 30, 45, 60, 90, 120]
+const durText = (m) => (m < 60 ? `${m} phút` : m % 60 ? `${Math.floor(m / 60)}g${String(m % 60).padStart(2, '0')}` : `${m / 60} giờ`)
+
 const empty = {
   type: 'task', title: '', note: '', link: '', topic_id: null,
-  date_mode: 'none', start_date: '', end_date: '', month: '', start_time: '',
+  date_mode: 'none', start_date: '', end_date: '', month: '', start_time: '', duration_min: 30,
   freq: 'weekly', by_weekday: [], by_monthday: [], repeat_from: '', repeat_until: '',
 }
 
@@ -25,6 +28,7 @@ function fromItem(it) {
     end_date: it.end_date ?? '',
     month: it.date_mode === 'month' && it.start_date ? it.start_date.slice(0, 7) : '',
     start_time: it.start_time ? it.start_time.slice(0, 5) : '',
+    duration_min: Number(it.duration_min) > 0 ? Number(it.duration_min) : 30,
     freq: it.freq ?? 'weekly',
     by_weekday: it.by_weekday ?? [],
     by_monthday: it.by_monthday ?? [],
@@ -62,6 +66,9 @@ export default function StuffForm({ item = null, topics = [], defaultDate = null
     setErr(null); setBusy(true)
     try {
       const payload = { ...f, title: f.title.trim() }
+      // Thời lượng: số phút hợp lệ (5–1440), sai thì về mặc định 30
+      const d = Math.round(Number(payload.duration_min))
+      payload.duration_min = d >= 5 && d <= 1440 ? d : 30
 
       if (payload.type !== 'habit') {
         payload.freq = null; payload.by_weekday = null; payload.by_monthday = null
@@ -181,6 +188,21 @@ export default function StuffForm({ item = null, topics = [], defaultDate = null
           <button type="button" className="btn ghost" onClick={() => set('start_time', '')}
                   aria-label="Bỏ giờ">×</button>
         )}
+      </Row>
+
+      <Row label="Thời lượng">
+        {DURATIONS.map((m) => (
+          <button type="button" key={m}
+                  className={`btn ${Number(f.duration_min) === m ? 'primary' : ''}`}
+                  onClick={() => set('duration_min', m)}>{durText(m)}</button>
+        ))}
+        <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <input type="number" className="field" min={5} max={1440} step={5}
+                 style={{ width: 80 }} aria-label="Thời lượng tuỳ chọn (phút)"
+                 value={f.duration_min}
+                 onChange={(e) => set('duration_min', e.target.value)} />
+          <span className="card-meta">phút</span>
+        </span>
       </Row>
 
       <textarea className="field" rows={2} placeholder="Ghi chú…"
