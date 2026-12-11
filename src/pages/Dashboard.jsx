@@ -10,6 +10,8 @@ import {
   horizons, buildWeek, bucketOf, isOverdue, sortStuff, iso, reflectWeek,
 } from '../lib/dates'
 import WeekBoard from '../components/WeekBoard'
+import TodayView from '../components/TodayView'
+import { stripDragId, parseDrop } from '../lib/today'
 import StuffCard, { isLateToday } from '../components/StuffCard'
 import GroupedItems from '../components/GroupedItems'
 import Topics from '../components/Topics'
@@ -17,7 +19,7 @@ import StuffForm from '../components/StuffForm'
 import ReflectModal from '../components/ReflectModal'
 import SearchModal from '../components/SearchModal'
 import {
-  SearchIcon, PlusIcon, PlanIcon, CheckIcon, LibraryIcon, ReflectIcon,
+  SearchIcon, PlanIcon, CheckIcon, LibraryIcon, ReflectIcon,
 } from '../components/Icons'
 import SettingsMenu from '../components/SettingsMenu'
 import FocusMode from '../components/FocusMode'
@@ -32,6 +34,7 @@ const TITLES = {
 
 export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources, onSignOut, meId }) {
   const [editing, setEditing] = useState(undefined)   // undefined = đóng, null = thêm mới
+  const [newDate, setNewDate] = useState(null)        // ngày điền sẵn khi thêm mới
   const [reflectOpen, setReflectOpen] = useState(false)
   // Tính lúc mở modal, không phải lúc dựng trang — nếu app mở suốt cả ngày
   // Chủ nhật thì mốc 20:00 vẫn được nhận đúng.
@@ -131,12 +134,22 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
   /** Mở form sửa. Habit trong lưới tuần → sửa quy tắc lặp của habit gốc. */
   const openEditor = (item) => setEditing(stuff.find((s) => s.id === item.id) ?? item)
 
+  /** Nút + ở cột timeline: thêm session, điền sẵn ngày hôm nay. */
+  const openNew = () => { setNewDate(iso(h.today)); setEditing(null) }
+
+  /** Lưu ghi chú session (cột 2). Cập nhật tại chỗ, không tải lại cả trang. */
+  const saveNote = async (item, note) => {
+    const value = note.trim() ? note : null
+    await updateStuff(item.id, { note: value })
+    setStuff((prev) => prev.map((s) => (s.id === item.id ? { ...s, note: value } : s)))
+  }
+
   const quickAdd = async (dateKey, title) => {
     await createStuff({ type: 'task', title, date_mode: 'single', start_date: dateKey })
     load()
   }
 
-  const closeEditor = () => setEditing(undefined)
+  const closeEditor = () => { setEditing(undefined); setNewDate(null) }
   const afterWrite = () => { closeEditor(); load() }
 
   // Ngưỡng 6px: chạm-rồi-nhả vẫn là click (mở form sửa), rê mới là kéo.
@@ -145,20 +158,25 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
   }))
 
   /**
-   * Kéo một việc vào ô ngày trong lưới tuần = dời hẳn nó sang ngày đó.
+   * Kéo một việc vào ô ngày (lưới tuần, "Ngày mai") hoặc khung giờ trên
+   * timeline hôm nay = dời hẳn nó sang đó.
    * Không chỉ đặt planned_date: với việc có ngày cụ thể hoặc đã quá hạn,
    * start/end vẫn nằm ở chỗ cũ thì nó sẽ tiếp tục bị tính là quá hạn.
+   * id kéo có thể mang tiền tố (tl:, bb:) — xem lib/today.js.
    */
   const onDragEnd = async ({ active, over }) => {
     setDragging(null)
     if (!over) return
-    const item = stuff.find((s) => s.id === active.id)
+    const item = stuff.find((s) => s.id === stripDragId(active.id))
     if (!item || item.type === 'habit') return
 
-    const d = over.id                      // key của ô ngày, dạng 'yyyy-MM-dd'
-    if (d === item.planned_date) return
+    const { date: d, time } = parseDrop(over.id, iso(h.today))
+    const sameTime = time === undefined
+      || (item.start_time?.slice(0, 5) ?? null) === time
+    if (d === item.planned_date && sameTime) return
 
     const patch = { planned_date: d, position: Date.now() }
+    if (time !== undefined) patch.start_time = time
     if (item.date_mode === 'single') {
       patch.start_date = d; patch.end_date = d
     } else if (item.date_mode === 'range' || item.date_mode === 'month') {
@@ -194,10 +212,6 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
                   onClick={() => setSearchOpen(true)}>
             <SearchIcon />
           </button>
-          <button className="btn icon-btn" title="Thêm việc mới" aria-label="Thêm việc mới"
-                  onClick={() => setEditing(null)}>
-            <PlusIcon />
-          </button>
           <button
             className={`btn icon-btn ${!planned && isSunday ? 'glow' : 'primary'}`}
             title="Lập kế hoạch tuần sau" aria-label="Lập kế hoạch tuần sau"
@@ -227,19 +241,30 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
 
       <DndContext
         sensors={sensors}
-        onDragStart={({ active }) => setDragging(stuff.find((s) => s.id === active.id))}
+        onDragStart={({ active }) =>
+          setDragging(stuff.find((s) => s.id === stripDragId(active.id)))}
         onDragEnd={onDragEnd}
       >
-        <div style={{ marginTop: 16 }}>
-          <WeekBoard days={week} onToggle={toggle} topicsById={topicsById}
-                     onOpen={openEditor} onQuickAdd={quickAdd}
-                     journalByDate={journal} onJournalChange={load}
-                     focusToday
-                     renderDay={(d) => (
-                       <DayDrop day={d} topicsById={topicsById}
-                                onToggle={toggle} onOpen={openEditor} />
-                     )} />
-        </div>
+        <TodayView
+          today={h.today}
+          items={week.find((d) => d.key === iso(h.today))?.items ?? []}
+          overdue={overdue}
+          onToggle={toggle}
+          onEdit={openEditor}
+          onAdd={openNew}
+          onSaveNote={saveNote}
+          journalByDate={journal}
+          onJournalChange={load}
+          dragActive={!!dragging}
+          weekView={(
+            <WeekBoard days={week} onToggle={toggle} topicsById={topicsById}
+                       onOpen={openEditor} onQuickAdd={quickAdd}
+                       journalByDate={journal} onJournalChange={load}
+                       renderDay={(d) => (
+                         <DayDrop day={d} topicsById={topicsById}
+                                  onToggle={toggle} onOpen={openEditor} />
+                       )} />
+          )} />
 
       {unscheduled.length > 0 && (
         <Section title="Chưa sắp lịch" count={unscheduled.length}
@@ -283,6 +308,7 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
         <div className="modal-bg" onClick={closeEditor}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <StuffForm item={editing} topics={topics} meId={meId}
+                       defaultDate={editing === null ? newDate : null}
                        onSaved={afterWrite} onDeleted={afterWrite} onCancel={closeEditor} />
           </div>
         </div>
