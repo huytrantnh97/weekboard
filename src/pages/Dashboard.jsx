@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { format } from 'date-fns'
-import { DndContext, PointerSensor, useSensor, useSensors,
-         useDroppable, DragOverlay } from '@dnd-kit/core'
+import { DndContext, MouseSensor, TouchSensor, useSensor, useSensors,
+         useDroppable, DragOverlay, pointerWithin, rectIntersection } from '@dnd-kit/core'
 import {
   listStuff, listTopics, listHabitLogs, setDone, toggleHabitLog, isWeekPlanned,
   createStuff, listJournal, updateStuff,
@@ -11,7 +11,7 @@ import {
 } from '../lib/dates'
 import WeekBoard from '../components/WeekBoard'
 import TodayView from '../components/TodayView'
-import { stripDragId, parseDrop } from '../lib/today'
+import { stripDragId, parseDrop, hhmm } from '../lib/today'
 import StuffCard, { isLateToday } from '../components/StuffCard'
 import GroupedItems from '../components/GroupedItems'
 import Topics from '../components/Topics'
@@ -144,6 +144,21 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
     setStuff((prev) => prev.map((s) => (s.id === item.id ? { ...s, note: value } : s)))
   }
 
+  /** Đổi thời lượng (phút) của session. */
+  const setDuration = async (item, minutes) => {
+    setStuff((prev) => prev.map((s) => (s.id === item.id ? { ...s, duration_min: minutes } : s)))
+    await updateStuff(item.id, { duration_min: minutes })
+  }
+
+  /** Kéo trên timeline hôm nay để tạo session mới. */
+  const createSession = async ({ title, start, duration }) => {
+    await createStuff({
+      type: 'task', title, date_mode: 'single', start_date: iso(h.today),
+      start_time: hhmm(start), duration_min: duration,
+    })
+    load()
+  }
+
   const quickAdd = async (dateKey, title) => {
     await createStuff({ type: 'task', title, date_mode: 'single', start_date: dateKey })
     load()
@@ -152,10 +167,19 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
   const closeEditor = () => { setEditing(undefined); setNewDate(null) }
   const afterWrite = () => { closeEditor(); load() }
 
-  // Ngưỡng 6px: chạm-rồi-nhả vẫn là click (mở form sửa), rê mới là kéo.
-  const sensors = useSensors(useSensor(PointerSensor, {
-    activationConstraint: { distance: 6 },
-  }))
+  // Chuột: rê 6px mới là kéo (bấm vẫn là click).
+  // Cảm ứng: giữ 0,25s rồi kéo — để vuốt vẫn cuộn trang bình thường.
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
+  )
+
+  // Thả theo vị trí ngón tay/con trỏ (chính xác tới từng khung 15 phút);
+  // nếu không trúng chỗ nào thì xét phần giao nhau như trước.
+  const collision = (args) => {
+    const hit = pointerWithin(args)
+    return hit.length ? hit : rectIntersection(args)
+  }
 
   /**
    * Kéo một việc vào ô ngày (lưới tuần, "Ngày mai") hoặc khung giờ trên
@@ -241,6 +265,7 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
 
       <DndContext
         sensors={sensors}
+        collisionDetection={collision}
         onDragStart={({ active }) =>
           setDragging(stuff.find((s) => s.id === stripDragId(active.id)))}
         onDragEnd={onDragEnd}
@@ -252,7 +277,9 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
           onToggle={toggle}
           onEdit={openEditor}
           onAdd={openNew}
+          onCreate={createSession}
           onSaveNote={saveNote}
+          onSetDuration={setDuration}
           journalByDate={journal}
           onJournalChange={load}
           dragActive={!!dragging}
@@ -270,13 +297,6 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
         <Section title="Chưa sắp lịch" count={unscheduled.length}
                  hint="thuộc tuần này, chưa xếp vào ngày nào">
           <GroupedItems items={unscheduled} topicsById={topicsById} collapsible draggable
-                        onToggle={toggle} onOpen={openEditor} />
-        </Section>
-      )}
-
-      {overdue.length > 0 && (
-        <Section id="sec-overdue" title="Quá hạn" count={overdue.length}>
-          <GroupedItems items={overdue} topicsById={topicsById} overdue collapsible draggable
                         onToggle={toggle} onOpen={openEditor} />
         </Section>
       )}
@@ -329,8 +349,8 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
             )}
             {overdue.length > 0 && (
               <button type="button" className="btn" style={{ justifyContent: 'space-between', display: 'flex' }}
-                      onClick={() => jumpTo('sec-overdue')}>
-                <span style={{ color: 'var(--danger)' }}>Quá hạn</span><b>{overdue.length}</b>
+                      onClick={() => jumpTo('today-view')}>
+                <span style={{ color: 'var(--danger)' }}>Quá hạn (vòng tròn đỏ)</span><b>{overdue.length}</b>
               </button>
             )}
             {groups.no_date.length > 0 && (
