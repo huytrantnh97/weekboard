@@ -34,6 +34,19 @@ function useNow() {
   return now
 }
 
+/** true khi màn hình đủ rộng để hiện 2 cột (khớp với @media trong CSS). */
+function useWide() {
+  const q = '(min-width: 760px)'
+  const [wide, setWide] = useState(() => typeof window === 'undefined' || window.matchMedia(q).matches)
+  useEffect(() => {
+    const mq = window.matchMedia(q)
+    const on = () => setWide(mq.matches)
+    mq.addEventListener?.('change', on)
+    return () => mq.removeEventListener?.('change', on)
+  }, [])
+  return wide
+}
+
 const durText = (m) => (m < 60 ? `${m} phút` : m % 60 ? `${Math.floor(m / 60)}g${pad(m % 60)}` : `${m / 60} giờ`)
 
 /**
@@ -56,6 +69,11 @@ export default function TodayView({
   const [selKey, setSelKey] = useState(null)
   const [showAllBubbles, setShowAllBubbles] = useState(false)
   const [journalOpen, setJournalOpen] = useState(false)
+  // Màn hình hẹp (điện thoại dọc): không có cột ghi chú bên cạnh, bấm vào
+  // session/vòng tròn thì ghi chú trượt lên từ dưới.
+  const wide = useWide()
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const pick = (key) => { setSelKey(key); if (!wide) setSheetOpen(true) }
 
   const { timed, untimed } = useMemo(() => classify(items, nowMin), [items, nowMin])
 
@@ -105,7 +123,7 @@ export default function TodayView({
                 {shownBubbles.map((b, i) => (
                   <Bubble key={b.key} item={b} index={i}
                           selected={!weekOpen && selected?.key === b.key}
-                          onSelect={() => { setWeekOpen(false); setSelKey(b.key) }} />
+                          onSelect={() => { setWeekOpen(false); pick(b.key) }} />
                 ))}
                 {hiddenCount > 0 && (
                   <button type="button" className="tv-bubble more"
@@ -121,6 +139,12 @@ export default function TodayView({
                     onClick={() => setWeekOpen((v) => !v)}>
               <CalendarIcon />
             </button>
+            {!wide && (
+              <button type="button" className="btn ghost icon-btn" title="Nhật ký hôm nay"
+                      aria-label="Nhật ký hôm nay" onClick={() => setJournalOpen(true)}>
+                <JournalIcon />
+              </button>
+            )}
             <button type="button" className="btn icon-btn" title="Thêm session"
                     aria-label="Thêm session" onClick={onAdd}>
               <PlusIcon />
@@ -139,35 +163,51 @@ export default function TodayView({
         {weekOpen ? weekView : (
             <TimeGrid startH={startH} endH={endH} nowMin={nowMin}
                       sessions={onTimeline} selKey={selected?.key}
-                      onSelect={setSelKey} onToggle={onToggle} onEdit={onEdit}
+                      onSelect={pick} onToggle={onToggle} onEdit={onEdit}
                       onCreate={onCreate} />
         )}
       </section>
 
-      {!weekOpen && (
+      {!weekOpen && wide && (
         <section className="tv-col tv-notes">
           {selected ? (
             <NotePanel key={selected.key} item={selected}
                        isCurrent={selected.key === current?.key}
                        onToggle={onToggle} onEdit={onEdit} onSave={onSaveNote}
-                       onSetDuration={onSetDuration} journalButton={journalButton} />
+                       onSetDuration={onSetDuration} headerRight={journalButton} />
           ) : (
             <div className="tv-placeholder">
-              <h2 style={{ margin: 0 }}>Không có session nào đang diễn ra</h2>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {next && (
-                  <button type="button" className="btn" onClick={() => setSelKey(next.key)}>
-                    Tiếp theo · {next.start_time.slice(0, 5)} {next.title}
-                  </button>
-                )}
+              <div className="tv-panel-head">
+                <h2 style={{ margin: 0, flex: 1 }}>Không có session nào đang diễn ra</h2>
                 {journalButton}
               </div>
+              {next && (
+                <button type="button" className="btn" onClick={() => setSelKey(next.key)}>
+                  Tiếp theo · {next.start_time.slice(0, 5)} {next.title}
+                </button>
+              )}
               <p className="card-meta" style={{ margin: 0 }}>
                 Bấm vào một session hoặc vòng tròn để xem và ghi chú.
               </p>
             </div>
           )}
         </section>
+      )}
+
+      {!wide && sheetOpen && selected && (
+        <div className="tv-sheet-bg" onClick={() => setSheetOpen(false)}>
+          <div className="tv-sheet" role="dialog" aria-label={selected.title}
+               onClick={(e) => e.stopPropagation()}>
+            <NotePanel key={selected.key} item={selected}
+                       isCurrent={selected.key === current?.key}
+                       onToggle={onToggle} onSave={onSaveNote} onSetDuration={onSetDuration}
+                       onEdit={(it) => { setSheetOpen(false); onEdit(it) }}
+                       headerRight={(
+                         <button type="button" className="btn ghost" aria-label="Đóng"
+                                 onClick={() => setSheetOpen(false)}>Đóng</button>
+                       )} />
+          </div>
+        </div>
       )}
 
       {journalOpen && (
@@ -436,7 +476,7 @@ function Bubble({ item, index, selected, onSelect }) {
 
 /* ------------------------------ NOTE PANEL ------------------------------ */
 
-function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration, journalButton }) {
+function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration, headerRight }) {
   const [text, setText] = useState(item.note ?? '')
   const [status, setStatus] = useState('')       // '' | dirty | saving | saved | error
   const saved = useRef(item.note ?? '')
@@ -492,16 +532,19 @@ function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration, j
 
   return (
     <div style={{ display: 'grid', gap: 10 }}>
-      <div>
-        <h2 style={{ margin: 0 }}>
-          {ICON[item.type] && <span aria-hidden className="tv-icon">{ICON[item.type]}</span>}
-          {item.title}
-        </h2>
-        <div className="card-meta"
-             style={state === 'late' || state === 'overdue'
-               ? { color: 'var(--danger)', fontWeight: 600 } : undefined}>
-          {meta}
+      <div className="tv-panel-head">
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <h2 style={{ margin: 0 }}>
+            {ICON[item.type] && <span aria-hidden className="tv-icon">{ICON[item.type]}</span>}
+            {item.title}
+          </h2>
+          <div className="card-meta"
+               style={state === 'late' || state === 'overdue'
+                 ? { color: 'var(--danger)', fontWeight: 600 } : undefined}>
+            {meta}
+          </div>
         </div>
+        {headerRight}
       </div>
 
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -516,7 +559,6 @@ function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration, j
           <a className="btn ghost" href={item.link} target="_blank" rel="noopener noreferrer"
              title={item.link}>Mở link ↗</a>
         )}
-        {journalButton}
       </div>
 
       <div className="tv-durs">
@@ -548,6 +590,16 @@ function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration, j
         <span className="card-meta">Ghi chú và thời lượng dùng chung cho mọi lần của habit này.</span>
       )}
     </div>
+  )
+}
+
+function JournalIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z" />
+      <path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19v-3M9 7h6M9 11h6" />
+    </svg>
   )
 }
 
@@ -610,6 +662,13 @@ const CSS = `
 .tv-icon{margin-right:5px;opacity:.55;font-size:.85em}
 .tv-badge{font-size:10px;font-weight:700;padding:2px 7px;border-radius:99px;background:var(--tv-accent);color:#fff;flex:0 0 auto}
 .tv-placeholder{display:grid;gap:10px;justify-items:start}
+.tv-placeholder .tv-panel-head{width:100%}
+.tv-panel-head{display:flex;align-items:flex-start;gap:10px}
+.tv-panel-head>.btn{flex:0 0 auto}
+.tv-sheet-bg{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:50;display:flex;align-items:flex-end}
+.tv-sheet{width:100%;max-height:86vh;overflow-y:auto;background:var(--surface);color:var(--ink);border-radius:16px 16px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -10px 30px rgba(0,0,0,.25);animation:tv-up .2s ease-out}
+@keyframes tv-up{from{transform:translateY(40px);opacity:.4}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.tv-sheet{animation:none}}
 .tv-durs{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .tv-chip{font:inherit;font-size:12px;padding:3px 10px;border-radius:99px;border:1px solid var(--rule);background:transparent;color:var(--ink);cursor:pointer}
 .tv-chip.on{background:var(--tv-accent);border-color:var(--tv-accent);color:#fff}
