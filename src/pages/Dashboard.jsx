@@ -22,7 +22,7 @@ import {
   SearchIcon, PlanIcon, CheckIcon, LibraryIcon, ReflectIcon,
 } from '../components/Icons'
 import SettingsMenu from '../components/SettingsMenu'
-import FocusMode from '../components/FocusMode'
+import Habits from './Habits'
 
 // Thứ tự khai báo ở đây chính là thứ tự hiển thị trên màn hình
 const TITLES = {
@@ -46,7 +46,7 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
   const [planned, setPlanned] = useState(true)
   const [journal, setJournal] = useState({})
   const [dragging, setDragging] = useState(null)
-  const [focusOpen, setFocusOpen] = useState(false)
+  const [habitsOpen, setHabitsOpen] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [startupOpen, setStartupOpen] = useState(false)
   const h = useMemo(() => horizons(), [])
@@ -63,7 +63,7 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
   }
   useEffect(() => { load() }, [])
 
-  // Việc con (parent_id) chỉ hiện bên trong việc cha ở Focus mode,
+  // Việc con (parent_id) không lẫn vào timeline và các mục bên dưới,
   // không lẫn vào lưới tuần và các mục bên dưới.
   const roots = useMemo(() => stuff.filter((s) => !s.parent_id), [stuff])
 
@@ -217,6 +217,17 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
 
   const isSunday = new Date().getDay() === 0
 
+  // Tab Habits: thay cả màn hình chính, quay lại thì tải lại dữ liệu
+  if (habitsOpen) {
+    return (
+      <Habits habits={roots.filter((s) => s.type === 'habit')}
+              logs={logs} weekStart={h.thisStart} today={h.today}
+              topics={topics} meId={meId}
+              onToggle={toggle} onChanged={load}
+              onBack={() => { setHabitsOpen(false); load() }} />
+    )
+  }
+
   return (
     <div className="app">
       <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
@@ -242,16 +253,16 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
             onClick={onOpenPlanning}>
             <PlanIcon />
           </button>
-          <button className="btn ghost icon-btn" title="Chế độ tập trung"
-                  aria-label="Chế độ tập trung" onClick={() => setFocusOpen(true)}>
-            <FocusIcon />
-          </button>
           {onOpenDone && (
             <button className="btn ghost icon-btn" title="Đã xong" aria-label="Đã xong"
                     onClick={onOpenDone}>
               <CheckIcon />
             </button>
           )}
+          <button className="btn ghost icon-btn" title="Habits" aria-label="Habits"
+                  onClick={() => setHabitsOpen(true)}>
+            <HabitIcon />
+          </button>
           {onOpenResources && (
             <button className="btn ghost icon-btn" title="Resource" aria-label="Resource"
                     onClick={onOpenResources}>
@@ -379,14 +390,6 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
                       onClose={() => setReflectOpen(false)} />
       )}
 
-      {focusOpen && (
-        <FocusMode
-          items={week.find((d) => d.key === iso(h.today))?.items ?? []}
-          stuff={stuff}
-          onChanged={load}
-          onClose={() => setFocusOpen(false)} />
-      )}
-
       {searchOpen && (
         <SearchModal onClose={() => setSearchOpen(false)}
                      onOpenStuff={(item) => setEditing(item)} />
@@ -398,12 +401,14 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
 
 
 
-function FocusIcon() {
+function HabitIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-         strokeWidth="2" strokeLinecap="round">
-      <circle cx="12" cy="12" r="8.5" />
-      <circle cx="12" cy="12" r="3.5" />
+         strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M20 11a8 8 0 0 0-14.3-4.9L4 8" />
+      <path d="M4 3.5V8h4.5" />
+      <path d="M4 13a8 8 0 0 0 14.3 4.9L20 16" />
+      <path d="M20 20.5V16h-4.5" />
     </svg>
   )
 }
