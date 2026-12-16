@@ -152,14 +152,6 @@ export default function TodayView({
           </div>
         </div>
 
-        {!weekOpen && (
-          <p className="tv-hint">
-            {bubbles.length > 0 && 'Vòng tròn đỏ: việc đã qua giờ hoặc quá hạn; vòng xanh: việc hôm nay chưa đặt giờ — bấm để xem, kéo vào timeline để xếp giờ. '}
-            Kéo trên chỗ trống của timeline để tạo session mới
-            {' '}(điện thoại: giữ một chút rồi kéo).
-          </p>
-        )}
-
         {weekOpen ? weekView : (
             <TimeGrid startH={startH} endH={endH} nowMin={nowMin}
                       sessions={onTimeline} selKey={selected?.key}
@@ -529,6 +521,9 @@ function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration, h
     : null
   const meta = [range, isCurrent ? STATE_LABEL.current : STATE_LABEL[state]]
     .filter(Boolean).join(' · ')
+  const todayIso = iso(new Date())
+  const deadlineLate = item.deadline && !item.done && item.deadline < todayIso
+  const deadlineSoon = item.deadline && !item.done && item.deadline === todayIso
 
   return (
     <div style={{ display: 'grid', gap: 10 }}>
@@ -543,6 +538,13 @@ function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration, h
                  ? { color: 'var(--danger)', fontWeight: 600 } : undefined}>
             {meta}
           </div>
+          {item.deadline && (
+            <div className="card-meta"
+                 style={deadlineLate || deadlineSoon ? { color: 'var(--danger)', fontWeight: 600 } : undefined}>
+              {deadlineLate ? 'Trễ deadline' : 'Deadline'} {+item.deadline.slice(8, 10)}/{+item.deadline.slice(5, 7)}
+              {deadlineSoon ? ' · hôm nay' : ''}
+            </div>
+          )}
         </div>
         {headerRight}
       </div>
@@ -617,14 +619,13 @@ function CalendarIcon() {
 // Dùng biến màu của theme (sáng/tối) nên tự đổi theo nền đêm.
 
 const CSS = `
-.tv-grid{--tv-accent:var(--accent,var(--pine,#2f6b56));display:grid;gap:16px;margin-top:16px;grid-template-columns:minmax(0,1fr)}
+.tv-grid{--tv-accent:var(--accent,var(--pine,#2f6b56));display:grid;gap:16px;margin-top:10px;grid-template-columns:minmax(0,1fr)}
 @media (min-width:760px){.tv-grid:not(.week){grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}}
 .tv-col{background:var(--surface);border:1px solid var(--rule);border-radius:12px;padding:14px;min-width:0}
 .tv-notes{align-self:start}
 @media (min-width:760px){.tv-notes{position:sticky;top:12px}}
-.tv-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.tv-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
 .tv-tools{margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-.tv-hint{font-size:12px;opacity:.6;margin:0 0 10px}
 .tv-bubbles{display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:flex-end;padding:4px 2px}
 .tv-bubble{width:38px;height:38px;border-radius:50%;border:2px solid var(--danger);background:var(--surface);color:var(--danger);font-family:inherit;font-weight:700;font-size:12px;letter-spacing:.02em;display:grid;place-items:center;padding:0;cursor:grab;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;box-shadow:0 6px 14px rgba(0,0,0,.14);animation:tv-float 3.2s ease-in-out infinite}
 .tv-bubble.today{border-style:dashed}

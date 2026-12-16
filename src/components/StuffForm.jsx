@@ -11,6 +11,7 @@ const empty = {
   type: 'task', title: '', note: '', link: '', topic_id: null,
   date_mode: 'none', start_date: '', end_date: '', month: '', start_time: '', duration_min: 30,
   freq: 'weekly', by_weekday: [], by_monthday: [], repeat_from: '', repeat_until: '',
+  deadline: '',
 }
 
 /** Đổ dữ liệu một stuff đã có vào state của form. */
@@ -34,6 +35,7 @@ function fromItem(it) {
     by_monthday: it.by_monthday ?? [],
     repeat_from: it.repeat_from ?? '',
     repeat_until: it.repeat_until ?? '',
+    deadline: it.deadline ?? '',
   }
 }
 
@@ -43,9 +45,9 @@ function fromItem(it) {
  * item = stuff → sửa, hiện thêm nút Xoá
  */
 export default function StuffForm({ item = null, topics = [], defaultDate = null, meId = null,
-                                    onSaved, onCancel, onDeleted }) {
+                                    defaultType = null, onSaved, onCancel, onDeleted }) {
   const [f, setF] = useState(() => {
-    const base = fromItem(item)
+    const base = !item && defaultType ? { ...fromItem(null), type: defaultType } : fromItem(item)
     if (!item && defaultDate) return { ...base, date_mode: 'single', start_date: defaultDate }
     return base
   })
@@ -73,6 +75,8 @@ export default function StuffForm({ item = null, topics = [], defaultDate = null
       if (payload.type !== 'habit') {
         payload.freq = null; payload.by_weekday = null; payload.by_monthday = null
         payload.repeat_from = null; payload.repeat_until = null
+      } else {
+        payload.deadline = null     // habit không có deadline
       }
 
       // Giữ / gỡ ngày đã xếp cho khớp với khoảng ngày mới
@@ -126,7 +130,7 @@ export default function StuffForm({ item = null, topics = [], defaultDate = null
 
       {f.type !== 'habit' ? (
         <>
-          <Row label="Ngày">
+          <Row label="Ngày thực hiện (khi nào làm)">
             {[['none', 'Chưa có ngày'], ['single', 'Một ngày'],
               ['range', 'Khoảng ngày'], ['month', 'Cả tháng']].map(([v, l]) => (
               <button type="button" key={v}
@@ -179,6 +183,21 @@ export default function StuffForm({ item = null, topics = [], defaultDate = null
             <DateField value={f.repeat_until} onChange={(v) => set('repeat_until', v)} />
           </Row>
         </>
+      )}
+
+      {f.type !== 'habit' && (
+        <Row label="Deadline (hạn chót — không bắt buộc)">
+          <DateField value={f.deadline} onChange={(v) => set('deadline', v)} />
+          {f.deadline && (
+            <button type="button" className="btn ghost" onClick={() => set('deadline', '')}
+                    aria-label="Bỏ deadline">×</button>
+          )}
+          {f.deadline && f.date_mode !== 'none' && (f.date_mode === 'month' ? `${f.month}-01` : f.start_date) > f.deadline && (
+            <span className="card-meta" style={{ color: 'var(--danger)', alignSelf: 'center' }}>
+              Ngày thực hiện đang sau deadline
+            </span>
+          )}
+        </Row>
       )}
 
       <Row label="Giờ (không bắt buộc)">

@@ -41,9 +41,18 @@ export default function StuffCard({ item, onToggle, onOpen, overdue = false,
   // Trong lưới tuần, stuff đã nằm đúng ô ngày rồi → chỉ hiện giờ.
   const when = hideDate ? '' : dateText(item)
 
+  // Deadline (hạn chót) — khác với ngày thực hiện
+  const todayIso = iso(now)
+  const dl = item.deadline && !item.done && item.status !== 'done' ? item.deadline : null
+  const dlLate = dl && dl < todayIso
+  const dlText = item.deadline
+    ? `${dlLate ? 'Trễ hạn' : 'Hạn'} ${+item.deadline.slice(8, 10)}/${+item.deadline.slice(5, 7)}`
+    : null
+
   const meta = [
     item.start_time?.slice(0, 5),
     when,
+    dlText,
     overdue ? 'Quá hạn' : late ? 'Quá giờ' : null,
   ].filter(Boolean).join(' · ')
 
@@ -78,13 +87,13 @@ export default function StuffCard({ item, onToggle, onOpen, overdue = false,
                 onClick={(e) => { e.stopPropagation(); onOpen(item) }}>
           {title}
           {meta && <span className="card-meta"
-                         style={late ? { color: 'var(--danger)', fontWeight: 600 } : undefined}>{meta}</span>}
+                         style={late || dlLate ? { color: 'var(--danger)', fontWeight: 600 } : undefined}>{meta}</span>}
         </button>
       ) : (
         <div className="card-body">
           {title}
           {meta && <span className="card-meta"
-                         style={late ? { color: 'var(--danger)', fontWeight: 600 } : undefined}>{meta}</span>}
+                         style={late || dlLate ? { color: 'var(--danger)', fontWeight: 600 } : undefined}>{meta}</span>}
         </div>
       )}
 
