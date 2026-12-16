@@ -29,9 +29,10 @@ export default function Resources({ onBack, meId }) {
   }, [items, q, topicsById])
 
   const remove = async (r) => {
-    if (!confirm(`Xoá "${r.title}"?\n\nKhông thể hoàn tác.`)) return
+    if (!confirm(`Xoá "${r.title}"?\n\nKhông thể hoàn tác.`)) return false
     await deleteResource(r.id)
     load()
+    return true
   }
 
   return (
@@ -49,39 +50,39 @@ export default function Resources({ onBack, meId }) {
       <input className="field" style={{ marginTop: 16 }} placeholder="Tìm…"
              value={q} onChange={(e) => setQ(e.target.value)} />
 
-      <div style={{ marginTop: 16, display: 'grid', gap: 8 }}>
-        {shown.length === 0 && (
-          <div className="empty">
-            {items.length === 0 ? 'Chưa có resource nào.' : 'Không tìm thấy.'}
-          </div>
-        )}
+      <style>{CSS}</style>
+
+      {shown.length === 0 && (
+        <div className="empty" style={{ marginTop: 16 }}>
+          {items.length === 0 ? 'Chưa có resource nào.' : 'Không tìm thấy.'}
+        </div>
+      )}
+
+      <div className="rs-gallery">
         {shown.map((r) => {
           // meId chưa truyền xuống thì coi như của mình, tránh khoá nhầm nút
           const isOwner = !meId || r.user_id === meId
+          const topic = r.topic_id && topicsById[r.topic_id]
           return (
-            <div key={r.id} className="resource">
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
-                  <button type="button" className="resource-title"
-                          onClick={() => setEditing(r)}>{r.title}</button>
-                  {!isOwner && <span className="card-meta">👥 được chia sẻ</span>}
-                  {r.topic_id && topicsById[r.topic_id] && (
-                    <span className="topic-group-label" style={{ margin: 0 }}>
-                      {topicsById[r.topic_id].title}
-                    </span>
-                  )}
-                </div>
-                {r.note && <div className="card-meta" style={{ marginTop: 2 }}>{r.note}</div>}
-                {r.url && <div className="resource-url">{r.url}</div>}
+            <div key={r.id} className="rs-card" role="button" tabIndex={0}
+                 title={r.title}
+                 onClick={() => setEditing(r)}
+                 onKeyDown={(e) => { if (e.key === 'Enter') setEditing(r) }}>
+              <div className="rs-top">
+                <Thumb url={r.url} title={r.title} />
+                {r.url && (
+                  <a className="rs-open" href={r.url} target="_blank" rel="noopener noreferrer"
+                     title={`Mở ${hostOf(r.url)}`} aria-label={`Mở link của ${r.title}`}
+                     onClick={(e) => e.stopPropagation()}>↗</a>
+                )}
               </div>
-
-              {r.url && (
-                <a className="btn ghost" href={r.url} target="_blank" rel="noopener noreferrer"
-                   title="Mở link" aria-label="Mở link">↗</a>
-              )}
-              {isOwner && (
-                <button className="btn ghost" onClick={() => remove(r)}
-                        style={{ color: 'var(--danger)' }} aria-label="Xoá">×</button>
+              <div className="rs-title">{r.title}</div>
+              {r.note && <div className="rs-note">{r.note}</div>}
+              {(topic || !isOwner) && (
+                <div className="rs-tags">
+                  {topic && <span className="rs-tag">{topic.title}</span>}
+                  {!isOwner && <span className="rs-tag">👥 được chia sẻ</span>}
+                </div>
               )}
             </div>
           )
@@ -91,13 +92,14 @@ export default function Resources({ onBack, meId }) {
       {editing !== undefined && (
         <ResourceForm item={editing} topics={topics} meId={meId}
                       onClose={() => setEditing(undefined)}
-                      onSaved={() => { setEditing(undefined); load() }} />
+                      onSaved={() => { setEditing(undefined); load() }}
+                      onDelete={async (r) => { if (await remove(r)) setEditing(undefined) }} />
       )}
     </div>
   )
 }
 
-function ResourceForm({ item, topics, meId, onClose, onSaved }) {
+function ResourceForm({ item, topics, meId, onClose, onSaved, onDelete }) {
   const [f, setF] = useState(() => ({
     title: item?.title ?? '',
     url: item?.url ?? '',
@@ -182,9 +184,53 @@ function ResourceForm({ item, topics, meId, onClose, onSaved }) {
               {busy ? 'Đang lưu…' : 'Lưu'}
             </button>
             <button className="btn ghost" type="button" onClick={onClose}>Huỷ</button>
+            {item && isOwner && (
+              <button className="btn ghost" type="button" onClick={() => onDelete(item)}
+                      style={{ marginLeft: 'auto', color: 'var(--danger)' }}>Xoá</button>
+            )}
           </div>
         </form>
       </div>
     </div>
   )
 }
+
+/** Tên miền ngắn gọn, chỉ dùng cho tooltip. */
+function hostOf(url) {
+  try { return new URL(url).hostname.replace(/^www\./, '') } catch { return 'link' }
+}
+
+/**
+ * Ô biểu tượng của thẻ: favicon của trang (nếu có link), không tải được
+ * thì hiện chữ cái đầu của tên resource.
+ */
+function Thumb({ url, title }) {
+  const [failed, setFailed] = useState(false)
+  const host = url ? hostOf(url) : null
+  const letter = (Array.from(title.trim())[0] ?? '?').toUpperCase()
+  return (
+    <div className="rs-thumb">
+      {host && host !== 'link' && !failed
+        ? <img src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`}
+               alt="" width={28} height={28} loading="lazy" onError={() => setFailed(true)} />
+        : <span>{letter}</span>}
+    </div>
+  )
+}
+
+// Dùng biến màu của theme nên tự đổi theo nền sáng/tối.
+const CSS = `
+.rs-gallery{margin-top:16px;display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
+.rs-card{display:flex;flex-direction:column;gap:8px;padding:14px;border:1px solid var(--rule);border-radius:12px;background:var(--surface);color:var(--ink);cursor:pointer;min-width:0;transition:transform .12s,box-shadow .12s}
+.rs-card:hover{transform:translateY(-2px);box-shadow:0 8px 20px rgba(0,0,0,.10)}
+.rs-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.rs-thumb{width:44px;height:44px;border-radius:10px;background:var(--rule-soft);display:grid;place-items:center;flex:0 0 auto;overflow:hidden}
+.rs-thumb span{font-weight:700;font-size:18px;opacity:.7}
+.rs-open{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--rule);color:var(--ink);text-decoration:none;font-size:16px;flex:0 0 auto;background:var(--surface)}
+.rs-open:hover{border-color:var(--accent,var(--pine,#2f6b56));color:var(--accent,var(--pine,#2f6b56))}
+.rs-title{font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+.rs-note{font-size:13px;opacity:.7;line-height:1.4;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+.rs-tags{display:flex;gap:4px;flex-wrap:wrap;margin-top:auto}
+.rs-tag{font-size:11px;padding:2px 8px;border-radius:99px;background:var(--rule-soft)}
+@media (max-width:400px){.rs-gallery{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.rs-card{padding:10px}}
+`
