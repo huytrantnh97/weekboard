@@ -100,16 +100,19 @@ export function stripDragId(id) {
 
 /**
  * Chỗ thả → ngày/giờ mới.
- *   slot@1415   hôm nay lúc 14:15
- *   slot@none   hôm nay, bỏ giờ
- *   yyyy-MM-dd  ô ngày (lưới tuần, "Ngày mai")
+ *   slot@2026-12-30@1415   ngày đó lúc 14:15 (timeline của một ngày bất kỳ)
+ *   slot@1415              hôm nay lúc 14:15 (dạng cũ)
+ *   slot@none              hôm nay, bỏ giờ
+ *   yyyy-MM-dd             ô ngày (agenda tuần)
  * time === undefined nghĩa là giữ nguyên giờ cũ.
  */
 export function parseDrop(overId, todayIso) {
   const s = String(overId)
   if (s.startsWith('slot@')) {
-    const v = s.slice(5)
-    return { date: todayIso, time: v === 'none' ? null : `${v.slice(0, 2)}:${v.slice(2, 4)}` }
+    const parts = s.slice(5).split('@')
+    const date = parts.length === 2 ? parts[0] : todayIso
+    const v = parts[parts.length - 1]
+    return { date, time: v === 'none' ? null : `${v.slice(0, 2)}:${v.slice(2, 4)}` }
   }
   return { date: s, time: undefined }
 }
