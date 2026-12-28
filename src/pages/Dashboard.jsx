@@ -12,6 +12,7 @@ import {
 import WeekBoard from '../components/WeekBoard'
 import TodayView from '../components/TodayView'
 import { stripDragId, parseDrop, hhmm } from '../lib/today'
+import { peek, put } from '../lib/cache'
 import StuffCard, { isLateToday } from '../components/StuffCard'
 import GroupedItems from '../components/GroupedItems'
 import Topics from '../components/Topics'
@@ -32,7 +33,17 @@ const TITLES = {
   later:      'In more than a month',
 }
 
-export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources, onSignOut, meId }) {
+/**
+ * active:     trang đang hiện (App giữ Dashboard luôn sống, chỉ ẩn khi sang tab khác).
+ * refreshKey: đổi giá trị = tải lại dữ liệu ở nền (kéo xuống để làm mới).
+ */
+export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources, onSignOut, meId,
+                                    active = true, refreshKey = 0 }) {
+  // Dữ liệu lần trước (nếu cùng tuần) — hiện ngay, tải bản mới ở nền
+  const [snap] = useState(() => {
+    const c = peek('dashboard')
+    return c && c.week === iso(horizons().thisStart) ? c : null
+  })
   const [editing, setEditing] = useState(undefined)   // undefined = đóng, null = thêm mới
   const [newDate, setNewDate] = useState(null)        // ngày điền sẵn khi thêm mới
   const [reflectOpen, setReflectOpen] = useState(false)
@@ -40,14 +51,14 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
   // Chủ nhật thì mốc 20:00 vẫn được nhận đúng.
   const [reflectAt, setReflectAt] = useState(null)
   const [searchOpen, setSearchOpen] = useState(false)
-  const [stuff, setStuff] = useState([])
-  const [topics, setTopics] = useState([])
-  const [logs, setLogs] = useState([])
-  const [planned, setPlanned] = useState(true)
-  const [journal, setJournal] = useState({})
+  const [stuff, setStuff] = useState(snap?.stuff ?? [])
+  const [topics, setTopics] = useState(snap?.topics ?? [])
+  const [logs, setLogs] = useState(snap?.logs ?? [])
+  const [planned, setPlanned] = useState(snap?.planned ?? true)
+  const [journal, setJournal] = useState(snap?.journal ?? {})
   const [dragging, setDragging] = useState(null)
   const [habitsOpen, setHabitsOpen] = useState(false)
-  const [loaded, setLoaded] = useState(false)
+  const [loaded, setLoaded] = useState(!!snap)
   const [startupOpen, setStartupOpen] = useState(false)
   const h = useMemo(() => horizons(), [])
 
@@ -58,10 +69,14 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
       isWeekPlanned(h.nextStart),
       listJournal(iso(h.thisStart), iso(h.thisEnd)),
     ])
+    const jr = Object.fromEntries(j.map((e) => [e.entry_date, e.content]))
     setStuff(s); setTopics(t); setLogs(l); setPlanned(p); setLoaded(true)
-    setJournal(Object.fromEntries(j.map((e) => [e.entry_date, e.content])))
+    setJournal(jr)
+    put('dashboard', { week: iso(h.thisStart), stuff: s, topics: t, logs: l, planned: p, journal: jr })
   }
-  useEffect(() => { load() }, [])
+  // Tải khi mở, khi quay lại từ tab khác, và khi kéo xuống để làm mới — luôn ở nền,
+  // dữ liệu cũ vẫn hiện trong lúc chờ nên không bị nháy.
+  useEffect(() => { if (active) load() }, [active, refreshKey])  // eslint-disable-line react-hooks/exhaustive-deps
 
   // Việc con (parent_id) không lẫn vào timeline và các mục bên dưới,
   // không lẫn vào lưới tuần và các mục bên dưới.
@@ -312,13 +327,15 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
       )}
 
       {Object.entries(TITLES).map(([key, title]) => (
-        <Section key={key} id={`sec-${key}`} title={title} count={groups[key].length}
+        <Section key={key} id={`sec-${key}`} title={title} count={loaded ? groups[key].length : '…'}
                  hint={key === 'next_week'
                    ? `${format(h.nextStart, 'd/M')} – ${format(h.nextEnd, 'd/M')}`
                    : key === 'in_a_month'
                      ? `đến ${format(h.monthEnd, 'd/M/yyyy')}`
                      : ''}>
-          {groups[key].length === 0
+          {!loaded
+            ? <Skeleton rows={2} />
+            : groups[key].length === 0
             ? <div className="empty">Chưa có gì.</div>
             : <GroupedItems items={groups[key]} topicsById={topicsById} collapsible draggable
                             onToggle={toggle} onOpen={openEditor} />}
@@ -423,6 +440,13 @@ function DayDrop({ day, topicsById, onToggle, onOpen }) {
                     onToggle={onToggle} onOpen={onOpen} hideDate draggable />
     </div>
   )
+}
+
+/** Khung xám mờ trong lúc tải lần đầu — thay cho chữ "Chưa có gì" bị nháy sai. */
+function Skeleton({ rows = 2 }) {
+  return Array.from({ length: rows }, (_, i) => (
+    <div key={i} className="skel" style={{ height: 44, width: i ? '70%' : '100%' }} />
+  ))
 }
 
 function Section({ id, title, count, hint, children }) {

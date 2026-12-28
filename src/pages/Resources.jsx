@@ -4,16 +4,19 @@ import {
 } from '../lib/api'
 import { PlusIcon, BackIcon } from '../components/Icons'
 import ShareBox from '../components/ShareBox'
+import { peek, put } from '../lib/cache'
 
 export default function Resources({ onBack, meId }) {
-  const [items, setItems] = useState([])
-  const [topics, setTopics] = useState([])
+  const [items, setItems] = useState(() => peek('resources')?.items ?? [])
+  const [topics, setTopics] = useState(() => peek('resources')?.topics ?? [])
+  const [loaded, setLoaded] = useState(() => !!peek('resources'))
   const [editing, setEditing] = useState(undefined)   // undefined = đóng, null = thêm mới
   const [q, setQ] = useState('')
 
   const load = async () => {
     const [r, t] = await Promise.all([listResources(), listTopics()])
-    setItems(r); setTopics(t)
+    setItems(r); setTopics(t); setLoaded(true)
+    put('resources', { items: r, topics: t })
   }
   useEffect(() => { load() }, [])
 
@@ -52,7 +55,13 @@ export default function Resources({ onBack, meId }) {
 
       <style>{CSS}</style>
 
-      {shown.length === 0 && (
+      {!loaded && (
+        <div className="rs-gallery">
+          {[0, 1, 2, 3].map((i) => <div key={i} className="skel" style={{ height: 120, borderRadius: 12 }} />)}
+        </div>
+      )}
+
+      {loaded && shown.length === 0 && (
         <div className="empty" style={{ marginTop: 16 }}>
           {items.length === 0 ? 'Chưa có resource nào.' : 'Không tìm thấy.'}
         </div>

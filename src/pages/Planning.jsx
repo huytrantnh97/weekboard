@@ -12,17 +12,24 @@ import StuffCard from '../components/StuffCard'
 import ReflectModal from '../components/ReflectModal'
 import StuffForm from '../components/StuffForm'
 import { ReflectIcon, BackIcon } from '../components/Icons'
+import { peek, put } from '../lib/cache'
 
 export default function Planning({ onDone }) {
   const h = useMemo(() => horizons(), [])
   const days = useMemo(() => daysOf(h.nextStart), [h])
-  const [stuff, setStuff] = useState([])
-  const [logs, setLogs] = useState([])
-  const [journal, setJournal] = useState({})
+  // Dữ liệu lần trước (nếu cùng tuần) — hiện ngay, tải bản mới ở nền
+  const [snap] = useState(() => {
+    const c = peek('planning')
+    return c && c.week === iso(h.nextStart) ? c : null
+  })
+  const [loaded, setLoaded] = useState(!!snap)
+  const [stuff, setStuff] = useState(snap?.stuff ?? [])
+  const [logs, setLogs] = useState(snap?.logs ?? [])
+  const [journal, setJournal] = useState(snap?.journal ?? {})
   const [dragging, setDragging] = useState(null)
   const [reflectOpen, setReflectOpen] = useState(false)
-  const [topics, setTopics] = useState([])
-  const [meId, setMeId] = useState(null)
+  const [topics, setTopics] = useState(snap?.topics ?? [])
+  const [meId, setMeId] = useState(snap?.meId ?? null)
   const [editing, setEditing] = useState(undefined)   // undefined = đóng
 
   const load = async () => {
@@ -30,10 +37,14 @@ export default function Planning({ onDone }) {
       listStuff(), listHabitLogs(h.nextStart, h.nextEnd), listJournal(iso(h.nextStart), iso(h.nextEnd)),
       listTopics(), supabase.auth.getSession(),
     ])
+    const jr = Object.fromEntries(j.map((e) => [e.entry_date, e.content]))
+    const me = sess?.data?.session?.user?.id ?? null
     setStuff(s); setLogs(l); setTopics(t)
     // StuffForm cần biết ai là chủ để quyết định hiện nút Xoá / Chia sẻ
-    setMeId(sess?.data?.session?.user?.id ?? null)
-    setJournal(Object.fromEntries(j.map((e) => [e.entry_date, e.content])))
+    setMeId(me)
+    setJournal(jr)
+    setLoaded(true)
+    put('planning', { week: iso(h.nextStart), stuff: s, logs: l, topics: t, meId: me, journal: jr })
   }
   useEffect(() => { load() }, [])
 
@@ -148,7 +159,7 @@ export default function Planning({ onDone }) {
         onDragEnd={onDragEnd}
       >
         <div className="plan-grid" style={{ marginTop: 16 }}>
-          <Pool items={pool} isOverdue={isOverdue} onOpen={openEditor} />
+          <Pool items={pool} isOverdue={isOverdue} onOpen={openEditor} loaded={loaded} />
           <WeekBoard
             days={week}
             today={h.nextStart}                 /* tuần sau: không ngày nào "đã qua" */
@@ -183,7 +194,7 @@ export default function Planning({ onDone }) {
 }
 
 
-function Pool({ items, isOverdue, onOpen }) {
+function Pool({ items, isOverdue, onOpen, loaded }) {
   const { setNodeRef, isOver } = useDroppable({ id: 'pool' })
   const lateCount = items.filter(isOverdue).length
   return (
@@ -196,7 +207,8 @@ function Pool({ items, isOverdue, onOpen }) {
         {items.map((s) => (
           <Draggable key={s.id} item={s} overdue={isOverdue(s)} onOpen={onOpen} />
         ))}
-        {items.length === 0 && <div className="empty">Đã xếp hết. Đẹp.</div>}
+        {!loaded && [0, 1].map((i) => <div key={i} className="skel" style={{ height: 44 }} />)}
+        {loaded && items.length === 0 && <div className="empty">Đã xếp hết. Đẹp.</div>}
       </div>
     </div>
   )

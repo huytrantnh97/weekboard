@@ -11,6 +11,7 @@ import MiniMarkdown from '../components/MiniMarkdown'
 import { BackIcon } from '../components/Icons'
 import GroupedItems from '../components/GroupedItems'
 import StuffForm from '../components/StuffForm'
+import { peek, put } from '../lib/cache'
 
 /**
  * "Đã xong" — nơi xem lại:
@@ -19,15 +20,17 @@ import StuffForm from '../components/StuffForm'
  * Cả hai đều khôi phục được: bỏ tick lại, hoặc "Khôi phục" topic.
  */
 export default function Done({ onBack, meId }) {
-  const [stuff, setStuff] = useState([])
-  const [topics, setTopics] = useState([])       // topic đang mở, cho dropdown trong form sửa
-  const [archived, setArchived] = useState([])
+  const [snap] = useState(() => peek('done') ?? null)
+  const [loaded, setLoaded] = useState(!!snap)
+  const [stuff, setStuff] = useState(snap?.stuff ?? [])
+  const [topics, setTopics] = useState(snap?.topics ?? [])       // topic đang mở, cho dropdown trong form sửa
+  const [archived, setArchived] = useState(snap?.archived ?? [])
   const [editing, setEditing] = useState(undefined)
   const [exportBusy, setExportBusy] = useState(false)
   const [exportErr, setExportErr] = useState(null)
-  const [tg, setTg] = useState({ telegram_chat_id: '', notify_events: true, notify_daily: true })
+  const [tg, setTg] = useState(snap?.tg ?? { telegram_chat_id: '', notify_events: true, notify_daily: true })
   const [tgMsg, setTgMsg] = useState(null)
-  const [reflections, setReflections] = useState([])
+  const [reflections, setReflections] = useState(snap?.reflections ?? [])
   const [openReflect, setOpenReflect] = useState(null)
 
   const load = async () => {
@@ -37,15 +40,17 @@ export default function Done({ onBack, meId }) {
     setStuff(s); setTopics(t); setArchived(a)
     // Chỉ hiện báo cáo của các tuần ĐÃ QUA; tuần hiện tại vẫn xem ở nút Reflect
     const thisWeek = iso(horizons().thisStart)
-    setReflections(refl.filter((r) => r.week_start < thisWeek)
-      .sort((a2, b2) => b2.week_start.localeCompare(a2.week_start)))
-    if (cfg) {
-      setTg({
-        telegram_chat_id: cfg.telegram_chat_id ?? '',
-        notify_events: cfg.notify_events,
-        notify_daily: cfg.notify_daily,
-      })
-    }
+    const rs = refl.filter((r) => r.week_start < thisWeek)
+      .sort((a2, b2) => b2.week_start.localeCompare(a2.week_start))
+    setReflections(rs)
+    const tgv = cfg ? {
+      telegram_chat_id: cfg.telegram_chat_id ?? '',
+      notify_events: cfg.notify_events,
+      notify_daily: cfg.notify_daily,
+    } : null
+    if (tgv) setTg(tgv)
+    setLoaded(true)
+    put('done', { stuff: s, topics: t, archived: a, reflections: rs, tg: tgv ?? undefined })
   }
   useEffect(() => { load() }, [])
 
@@ -141,7 +146,9 @@ export default function Done({ onBack, meId }) {
           <span className="count">{doneStuff.length}</span>
         </div>
         <div style={{ marginTop: 12 }}>
-          {doneStuff.length === 0
+          {!loaded
+            ? [0, 1, 2].map((i) => <div key={i} className="skel" style={{ height: 44, marginBottom: 8 }} />)
+            : doneStuff.length === 0
             ? <div className="empty">Chưa xong việc gì.</div>
             : <GroupedItems items={doneStuff} topicsById={topicsById}
                             onToggle={toggle} onOpen={setEditing} />}
