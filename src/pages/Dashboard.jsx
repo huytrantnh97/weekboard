@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { format } from 'date-fns'
 import { DndContext, MouseSensor, TouchSensor, useSensor, useSensors,
-         useDroppable, DragOverlay, pointerWithin, rectIntersection } from '@dnd-kit/core'
+         DragOverlay, pointerWithin, rectIntersection } from '@dnd-kit/core'
 import {
   listStuff, listTopics, listHabitLogs, setDone, toggleHabitLog, isWeekPlanned,
   createStuff, listJournal, updateStuff,
@@ -9,7 +9,6 @@ import {
 import {
   horizons, buildWeek, bucketOf, isOverdue, sortStuff, iso, reflectWeek,
 } from '../lib/dates'
-import WeekBoard from '../components/WeekBoard'
 import TodayView from '../components/TodayView'
 import { stripDragId, parseDrop, hhmm } from '../lib/today'
 import { peek, put } from '../lib/cache'
@@ -20,7 +19,7 @@ import StuffForm from '../components/StuffForm'
 import ReflectModal from '../components/ReflectModal'
 import SearchModal from '../components/SearchModal'
 import {
-  SearchIcon, PlanIcon, CheckIcon, LibraryIcon, ReflectIcon,
+  SearchIcon,
 } from '../components/Icons'
 import SettingsMenu from '../components/SettingsMenu'
 import Habits from './Habits'
@@ -150,7 +149,7 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
   const openEditor = (item) => setEditing(stuff.find((s) => s.id === item.id) ?? item)
 
   /** Nút + ở cột timeline: thêm session, điền sẵn ngày hôm nay. */
-  const openNew = () => { setNewDate(iso(h.today)); setEditing(null) }
+  const openNew = (dateKey) => { setNewDate(dateKey || iso(h.today)); setEditing(null) }
 
   /** Lưu ghi chú session (cột 2). Cập nhật tại chỗ, không tải lại cả trang. */
   const saveNote = async (item, note) => {
@@ -165,17 +164,12 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
     await updateStuff(item.id, { duration_min: minutes })
   }
 
-  /** Kéo trên timeline hôm nay để tạo session mới. */
-  const createSession = async ({ title, start, duration }) => {
+  /** Kéo trên timeline (của ngày đang xem) để tạo session mới. */
+  const createSession = async ({ title, start, duration, date }) => {
     await createStuff({
-      type: 'task', title, date_mode: 'single', start_date: iso(h.today),
+      type: 'task', title, date_mode: 'single', start_date: date || iso(h.today),
       start_time: hhmm(start), duration_min: duration,
     })
-    load()
-  }
-
-  const quickAdd = async (dateKey, title) => {
-    await createStuff({ type: 'task', title, date_mode: 'single', start_date: dateKey })
     load()
   }
 
@@ -245,48 +239,22 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
 
   return (
     <div className="app">
-      <header style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <div>
-          <div className="eyebrow">Tuần {format(h.thisStart, 'd/M')} – {format(h.thisEnd, 'd/M/yyyy')}</div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <h1>This week</h1>
-            <button className="btn ghost icon-btn sm" title="Reflect — báo cáo tuần trước"
-                    aria-label="Xem báo cáo Reflect tuần trước"
-                    onClick={() => { setReflectAt(reflectWeek()); setReflectOpen(true) }}>
-              <ReflectIcon />
-            </button>
-          </div>
-        </div>
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-          <button className="btn ghost icon-btn" title="Tìm kiếm" aria-label="Tìm kiếm"
-                  onClick={() => setSearchOpen(true)}>
-            <SearchIcon />
-          </button>
-          <button
-            className={`btn icon-btn ${!planned && isSunday ? 'glow' : 'primary'}`}
-            title="Lập kế hoạch tuần sau" aria-label="Lập kế hoạch tuần sau"
-            onClick={onOpenPlanning}>
-            <PlanIcon />
-          </button>
-          {onOpenDone && (
-            <button className="btn ghost icon-btn" title="Đã xong" aria-label="Đã xong"
-                    onClick={onOpenDone}>
-              <CheckIcon />
-            </button>
-          )}
-          <button className="btn ghost icon-btn" title="Habits" aria-label="Habits"
-                  onClick={() => setHabitsOpen(true)}>
-            <HabitIcon />
-          </button>
-          {onOpenResources && (
-            <button className="btn ghost icon-btn" title="Resource" aria-label="Resource"
-                    onClick={onOpenResources}>
-              <LibraryIcon />
-            </button>
-          )}
-          {/* Bánh răng gom: đổi nền + đăng xuất */}
-          <SettingsMenu onSignOut={onSignOut} />
-        </div>
+      {/* Thanh trên cùng tối giản, dính khi cuộn: ☰ menu gom mọi lối đi phụ · 🔍 tìm kiếm */}
+      <header className="wb-top">
+        <SettingsMenu onSignOut={onSignOut}
+                      onOpenPlanning={onOpenPlanning}
+                      planAlert={!planned && isSunday}
+                      onOpenHabits={() => setHabitsOpen(true)}
+                      onOpenDone={onOpenDone}
+                      onOpenResources={onOpenResources}
+                      onOpenReflect={() => { setReflectAt(reflectWeek()); setReflectOpen(true) }} />
+        <span className="eyebrow" style={{ marginLeft: 4 }}>
+          Tuần {format(h.thisStart, 'd/M')} – {format(h.thisEnd, 'd/M')}
+        </span>
+        <button type="button" className="tv-iconbtn" title="Tìm kiếm" aria-label="Tìm kiếm"
+                onClick={() => setSearchOpen(true)}>
+          <SearchIcon />
+        </button>
       </header>
 
       <DndContext
@@ -297,8 +265,8 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
         onDragEnd={onDragEnd}
       >
         <TodayView
-          today={h.today}
-          items={week.find((d) => d.key === iso(h.today))?.items ?? []}
+          days={week}
+          todayKey={iso(h.today)}
           overdue={overdue}
           onToggle={toggle}
           onEdit={openEditor}
@@ -307,16 +275,7 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
           onSaveNote={saveNote}
           onSetDuration={setDuration}
           journalByDate={journal}
-          onJournalChange={load}
-          weekView={(
-            <WeekBoard days={week} onToggle={toggle} topicsById={topicsById}
-                       onOpen={openEditor} onQuickAdd={quickAdd}
-                       journalByDate={journal} onJournalChange={load}
-                       renderDay={(d) => (
-                         <DayDrop day={d} topicsById={topicsById}
-                                  onToggle={toggle} onOpen={openEditor} />
-                       )} />
-          )} />
+          onJournalChange={load} />
 
       {unscheduled.length > 0 && (
         <Section title="Chưa sắp lịch" count={unscheduled.length}
@@ -418,29 +377,6 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
 
 
 
-function HabitIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-         strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M20 11a8 8 0 0 0-14.3-4.9L4 8" />
-      <path d="M4 3.5V8h4.5" />
-      <path d="M4 13a8 8 0 0 0 14.3 4.9L20 16" />
-      <path d="M20 20.5V16h-4.5" />
-    </svg>
-  )
-}
-
-/** Ô ngày trong lưới tuần: vừa hiện việc, vừa là chỗ thả. */
-function DayDrop({ day, topicsById, onToggle, onOpen }) {
-  const { setNodeRef, isOver } = useDroppable({ id: day.key })
-  return (
-    <div ref={setNodeRef} className={`day-items ${isOver ? 'drop-active' : ''}`}
-         style={{ minHeight: 48, borderRadius: 6 }}>
-      <GroupedItems items={day.items} topicsById={topicsById}
-                    onToggle={onToggle} onOpen={onOpen} hideDate draggable />
-    </div>
-  )
-}
 
 /** Khung xám mờ trong lúc tải lần đầu — thay cho chữ "Chưa có gì" bị nháy sai. */
 function Skeleton({ rows = 2 }) {
