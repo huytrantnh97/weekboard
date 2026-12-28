@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { supabase } from './lib/api'
 import { toEmail } from './lib/identity'
 import Dashboard from './pages/Dashboard'
@@ -11,6 +11,7 @@ export default function App() {
   const [session, setSession] = useState(undefined)
   const [page, setPage] = useState('home')
   const [tick, setTick] = useState(0)
+  const homeScroll = useRef(0)
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session))
@@ -18,38 +19,68 @@ export default function App() {
     return () => sub.subscription.unsubscribe()
   }, [])
 
-  // Kéo xuống để làm mới: remount trang hiện tại → chạy lại toàn bộ tải dữ liệu.
+  // Kéo xuống để làm mới: các trang tải lại dữ liệu ở nền (dữ liệu cũ vẫn hiện trong lúc chờ).
   const refresh = useCallback(async () => {
     setTick((t) => t + 1)
     await new Promise((r) => setTimeout(r, 400))
   }, [])
 
+  /** Chuyển tab. Rời màn hình chính thì nhớ vị trí cuộn để quay lại đúng chỗ. */
+  const go = useCallback((next) => {
+    setPage((cur) => {
+      if (cur === 'home') homeScroll.current = window.scrollY
+      return next
+    })
+  }, [])
+
+  useLayoutEffect(() => {
+    window.scrollTo(0, page === 'home' ? homeScroll.current : 0)
+  }, [page])
+
   if (session === undefined) return <div className="app" style={{ paddingTop: 80 }}>Đang mở…</div>
   if (!session) return <SignIn />
 
+  const back = () => go('home')
+  // Màn hình chính luôn sống (chỉ ẩn khi sang tab khác) → quay lại là hiện ngay.
+  // Sang ngày mới thì dựng lại để các mốc "hôm nay / tuần này" được tính lại.
+  const dayKey = new Date().toDateString()
+
   return (
     <PullToRefresh onRefresh={refresh}>
-      {page === 'home' && (
-        <Dashboard key={tick} meId={session.user.id}
-                   onOpenPlanning={() => setPage('plan')}
-                   onOpenDone={() => setPage('done')}
-                   onOpenResources={() => setPage('resource')}
+      <style>{TRANSITION_CSS}</style>
+
+      <div style={{ display: page === 'home' ? 'block' : 'none' }}
+           className={page === 'home' ? 'page-in' : ''}>
+        <Dashboard key={dayKey} meId={session.user.id}
+                   active={page === 'home'} refreshKey={tick}
+                   onOpenPlanning={() => go('plan')}
+                   onOpenDone={() => go('done')}
+                   onOpenResources={() => go('resource')}
                    onSignOut={() => supabase.auth.signOut()} />
-      )}
-      {page === 'plan' && (
-        <Planning key={tick} onDone={() => { setPage('home'); setTick((t) => t + 1) }} />
-      )}
-      {page === 'done' && (
-        <Done key={tick} meId={session.user.id}
-              onBack={() => { setPage('home'); setTick((t) => t + 1) }} />
-      )}
-      {page === 'resource' && (
-        <Resources key={tick} meId={session.user.id}
-                   onBack={() => { setPage('home'); setTick((t) => t + 1) }} />
+      </div>
+
+      {page !== 'home' && (
+        <div className="page-in" key={page}>
+          {page === 'plan' && <Planning key={tick} onDone={back} />}
+          {page === 'done' && <Done key={tick} meId={session.user.id} onBack={back} />}
+          {page === 'resource' && <Resources key={tick} meId={session.user.id} onBack={back} />}
+        </div>
       )}
     </PullToRefresh>
   )
 }
+
+/**
+ * Hiệu ứng chuyển trang + khung xám mờ (skeleton) dùng chung cho mọi trang.
+ * Tắt hiệu ứng khi điện thoại bật "giảm chuyển động".
+ */
+const TRANSITION_CSS = `
+.page-in{animation:wb-page-in .18s ease-out}
+@keyframes wb-page-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.skel{border-radius:8px;background:linear-gradient(90deg,var(--rule-soft) 25%,color-mix(in srgb,var(--rule-soft) 40%,transparent) 50%,var(--rule-soft) 75%);background-size:200% 100%;animation:wb-skel 1.2s ease-in-out infinite}
+@keyframes wb-skel{from{background-position:200% 0}to{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.page-in,.skel{animation:none}}
+`
 
 function SignIn() {
   const [id, setId] = useState('')
