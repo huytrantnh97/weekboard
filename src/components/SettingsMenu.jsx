@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { getTheme, applyTheme } from '../lib/theme'
 import { LogoutIcon, PlanIcon, CheckIcon, LibraryIcon, ReflectIcon } from './Icons'
 
@@ -97,13 +98,17 @@ export default function SettingsMenu({
 
       {open && wide && <div role="menu" className="sm-drop">{body}</div>}
 
-      {open && !wide && (
+      {/* Gắn thẳng vào <body>: nếu nằm trong thanh trên cùng, trình duyệt điện thoại
+          sẽ "nhốt" tấm menu trong thanh đó và không bấm được */}
+      {open && !wide && createPortal(
         <div className="sm-sheet-bg" onClick={() => setOpen(false)}>
+          <style>{CSS}</style>
           <div role="menu" className="sm-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="sm-grabber" />
             {body}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </span>
   )
@@ -135,7 +140,7 @@ const CSS = `
 .tv-iconbtn{position:relative;width:44px;height:44px;border-radius:12px;border:none;background:transparent;color:var(--ink);display:grid;place-items:center;cursor:pointer}
 .sm-dot{position:absolute;top:9px;right:8px;width:8px;height:8px;border-radius:50%;background:var(--danger,#e5534b);box-shadow:0 0 0 2px var(--paper,#fff)}
 .sm-drop{position:absolute;top:calc(100% + 6px);left:0;z-index:60;min-width:250px;padding:8px;background:var(--paper,var(--surface));color:var(--ink);border:1px solid var(--rule);border-radius:16px;box-shadow:0 14px 36px rgba(0,0,0,.18)}
-.sm-sheet-bg{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.35);display:flex;align-items:flex-end}
+.sm-sheet-bg{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.35);display:flex;align-items:flex-end}
 .sm-sheet{width:100%;background:var(--paper,var(--surface));color:var(--ink);border-radius:20px 20px 0 0;padding:8px 14px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -10px 30px rgba(0,0,0,.25);animation:sm-up .22s ease-out}
 .sm-grabber{width:40px;height:5px;border-radius:3px;background:var(--rule);margin:0 auto 10px}
 @keyframes sm-up{from{transform:translateY(40px);opacity:.4}to{transform:none;opacity:1}}

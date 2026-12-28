@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useDraggable, useDroppable } from '@dnd-kit/core'
 import { format, getISODay } from 'date-fns'
 import { DAY_LABEL, iso } from '../lib/dates'
@@ -181,7 +182,7 @@ export default function TodayView({
                    next={day.key === todayKey ? next : null}
                    selKey={selected?.key} onSelect={pick} onToggle={onToggle} onEdit={onEdit}
                    onCreate={(x) => onCreate({ ...x, date: day.key })}
-                   onPickDay={setDayKey} onSwipe={go} />
+                   onPickDay={setDayKey} onSwipe={go} compact={!wide} />
         )}
       </section>
 
@@ -212,8 +213,9 @@ export default function TodayView({
         </section>
       )}
 
-      {!wide && sheetOpen && selected && (
+      {!wide && sheetOpen && selected && createPortal(
         <div className="tv-sheet-bg" onClick={() => setSheetOpen(false)}>
+          <style>{CSS}</style>
           <div className="tv-sheet" role="dialog" aria-label={selected.title}
                onClick={(e) => e.stopPropagation()}>
             <div className="tv-grabber" />
@@ -226,14 +228,17 @@ export default function TodayView({
                                  onClick={() => setSheetOpen(false)}>Đóng</button>
                        )} />
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
-      {!sheetOpen && (
+      {!sheetOpen && createPortal(
         <button type="button" className="tv-fab" aria-label="Thêm việc mới" title="Thêm việc mới"
                 onClick={() => onAdd(mode === 'day' ? day.key : todayKey)}>
+          <style>{CSS}</style>
           <PlusIcon />
-        </button>
+        </button>,
+        document.body,
       )}
 
       {journalDate && (
@@ -335,7 +340,7 @@ function AgendaItem({ item, selected, onSelect, isNext, nowMin }) {
 /* -------------------------------- NGÀY ---------------------------------- */
 
 function DayView({ day, days, todayKey, nowMin, sessions, untimed, next, selKey,
-                   onSelect, onToggle, onEdit, onCreate, onPickDay, onSwipe }) {
+                   onSelect, onToggle, onEdit, onCreate, onPickDay, onSwipe, compact }) {
   const isToday = day.key === todayKey
   const touch = useRef(null)
 
@@ -354,7 +359,11 @@ function DayView({ day, days, todayKey, nowMin, sessions, untimed, next, selKey,
     if (Date.now() - s.at < 600 && Math.abs(dx) > 70 && Math.abs(dx) > 2 * Math.abs(dy)) onSwipe(dx < 0 ? 1 : -1)
   }
 
-  const startH = Math.min(7, ...(isToday ? [Math.floor(nowMin / 60)] : []), ...sessions.map((i) => Math.floor(i._s / 60)))
+  // Điện thoại: timeline cuộn cùng trang (không có khung cuộn lồng) nên bắt đầu
+  // gần giờ hiện tại / việc đầu tiên để khỏi phải vuốt qua cả buổi sáng trống.
+  const startH = compact
+    ? Math.max(0, Math.min(isToday ? Math.floor(nowMin / 60) - 1 : 8, ...sessions.map((i) => Math.floor(i._s / 60))))
+    : Math.min(7, ...(isToday ? [Math.floor(nowMin / 60)] : []), ...sessions.map((i) => Math.floor(i._s / 60)))
   const endH = Math.min(24, Math.max(23, ...(isToday ? [Math.ceil((nowMin + 60) / 60)] : []),
     ...sessions.map((i) => Math.ceil(i._e / 60))))
 
@@ -413,21 +422,17 @@ function TimeGrid({ dayKey, isToday, startH, endH, nowMin, next, sessions, selKe
     return Math.max(base, Math.min(base + total, base + (clientY - r.top) / PX))
   }
 
-  // Mở: hôm nay → cuộn tới giờ hiện tại; ngày khác → tới việc đầu tiên (hoặc 8:00)
+  // Mở: hôm nay → cuộn tới giờ hiện tại; ngày khác → tới việc đầu tiên (hoặc 8:00).
+  // Chỉ có tác dụng trên màn hình rộng (điện thoại không có khung cuộn riêng).
   useEffect(() => {
     const el = scrollRef.current
     const focus = isToday ? nowMin : (sessions[0]?._s ?? 8 * 60)
-    if (el) el.scrollTop = Math.max(0, y(focus) - 90)
+    if (el && el.scrollHeight > el.clientHeight) el.scrollTop = Math.max(0, y(focus) - 90)
   }, [])  // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Khi đang vẽ bằng cảm ứng: chặn cuộn trang (cần listener passive:false)
-  useEffect(() => {
-    const el = gridRef.current
-    if (!el) return
-    const block = (e) => { if (press.current?.drawing) e.preventDefault() }
-    el.addEventListener('touchmove', block, { passive: false })
-    return () => el.removeEventListener('touchmove', block)
-  }, [])
+  // Không gắn listener touchmove kiểu "chặn cuộn" nữa: nó bắt trình duyệt chờ
+  // JavaScript ở MỖI lần vuốt → cuộn giật. Trên cảm ứng: chạm vào chỗ trống để
+  // tạo session (chọn thời lượng trong ô nhập); kéo để vẽ chỉ dùng chuột.
 
   const startDraw = (m) => {
     press.current.drawing = true
@@ -440,16 +445,10 @@ function TimeGrid({ dayKey, isToday, startH, endH, nowMin, next, sessions, selKe
     // Đang đặt tên một session mới mà chạm ra ngoài → huỷ, không tạo thêm
     if (draft?.phase === 'name') { setDraft(null); return }
     const m = minAt(e.clientY)
-    press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, m, drawing: false, timer: null }
+    press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, m, drawing: false }
     if (e.pointerType === 'mouse') {
       e.currentTarget.setPointerCapture(e.pointerId)
       startDraw(m)
-    } else {
-      press.current.timer = setTimeout(() => {
-        if (!press.current) return
-        startDraw(press.current.m)
-        navigator.vibrate?.(10)
-      }, 350)
     }
   }
 
@@ -457,10 +456,8 @@ function TimeGrid({ dayKey, isToday, startH, endH, nowMin, next, sessions, selKe
     const p = press.current
     if (!p || p.id !== e.pointerId) return
     if (!p.drawing) {
-      // Ngón tay di chuyển trước khi giữ đủ lâu → người dùng đang cuộn
-      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8) {
-        clearTimeout(p.timer); press.current = null
-      }
+      // Ngón tay di chuyển → người dùng đang cuộn / vuốt, không phải chạm
+      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8) press.current = null
       return
     }
     const m = minAt(e.clientY)
@@ -472,7 +469,6 @@ function TimeGrid({ dayKey, isToday, startH, endH, nowMin, next, sessions, selKe
   const onPointerUp = (e) => {
     const p = press.current
     if (!p || p.id !== e.pointerId) return
-    clearTimeout(p.timer)
     press.current = null
     const moved = Math.abs(e.clientY - p.y) > 6
     setDraft((d) => {
@@ -483,7 +479,6 @@ function TimeGrid({ dayKey, isToday, startH, endH, nowMin, next, sessions, selKe
   }
 
   const onPointerCancel = () => {
-    if (press.current) clearTimeout(press.current.timer)
     if (press.current?.drawing) setDraft(null)
     press.current = null
   }
@@ -525,6 +520,7 @@ function TimeGrid({ dayKey, isToday, startH, endH, nowMin, next, sessions, selKe
 
         {draft && (
           <QuickCreate draft={draft} top={y(draft.a)} height={(draft.b - draft.a) * PX}
+                       onDuration={(m) => setDraft((d) => ({ ...d, b: d.a + m }))}
                        onCancel={() => setDraft(null)}
                        onSubmit={async (title) => {
                          await onCreate({ title, start: draft.a, duration: draft.b - draft.a })
@@ -590,7 +586,7 @@ function Block({ item, top, lane = { lane: 0, lanes: 1 }, selected, onSelect, on
   )
 }
 
-function QuickCreate({ draft, top, height, onSubmit, onCancel }) {
+function QuickCreate({ draft, top, height, onSubmit, onCancel, onDuration }) {
   const [title, setTitle] = useState('')
   const [busy, setBusy] = useState(false)
   const naming = draft.phase === 'name'
@@ -608,12 +604,20 @@ function QuickCreate({ draft, top, height, onSubmit, onCancel }) {
       {naming && (
         <form className="tv-quick" style={{ top: top + Math.max(height, 14) + 4 }}
               onSubmit={submit}>
-          <input className="field" autoFocus placeholder="Tên session…"
-                 value={title} onChange={(e) => setTitle(e.target.value)}
-                 onKeyDown={(e) => { if (e.key === 'Escape') onCancel() }} />
-          <button type="submit" className="btn primary" disabled={busy || !title.trim()}
-                  aria-label="Tạo session">✓</button>
-          <button type="button" className="btn ghost" onClick={onCancel} aria-label="Huỷ">×</button>
+          <div className="tv-quick-row">
+            <input className="field" autoFocus placeholder="Tên session…"
+                   value={title} onChange={(e) => setTitle(e.target.value)}
+                   onKeyDown={(e) => { if (e.key === 'Escape') onCancel() }} />
+            <button type="submit" className="btn primary" disabled={busy || !title.trim()}
+                    aria-label="Tạo session">✓</button>
+            <button type="button" className="btn ghost" onClick={onCancel} aria-label="Huỷ">×</button>
+          </div>
+          <div className="tv-durs">
+            {[15, 30, 60, 90].map((m) => (
+              <button key={m} type="button" className={`tv-chip ${draft.b - draft.a === m ? 'on' : ''}`}
+                      onClick={() => onDuration(m)}>{durText(m)}</button>
+            ))}
+          </div>
         </form>
       )}
     </>
@@ -826,7 +830,9 @@ const CSS = `
 
 /* Bong bóng */
 .tv-bubbles{display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:flex-end;padding:4px 2px}
-.tv-bubble{width:40px;height:40px;border-radius:50%;border:2px solid var(--tv-red);background:var(--surface);color:var(--tv-red);font-family:inherit;font-weight:700;font-size:12px;letter-spacing:.02em;display:grid;place-items:center;padding:0;cursor:grab;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;box-shadow:0 6px 14px rgba(0,0,0,.14);animation:tv-float 3.2s ease-in-out infinite}
+.tv-bubble{width:40px;height:40px;border-radius:50%;border:2px solid var(--tv-red);background:var(--paper,var(--surface));color:var(--tv-red);font-family:inherit;font-weight:700;font-size:12px;letter-spacing:.02em;display:grid;place-items:center;padding:0;cursor:grab;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;box-shadow:0 4px 10px rgba(0,0,0,.12)}
+/* Nhấp nhô chỉ trên máy tính — trên điện thoại hoạt ảnh liên tục làm cuộn giật */
+@media (hover:hover) and (pointer:fine){.tv-bubble{animation:tv-float 3.2s ease-in-out infinite}}
 .tv-bubble.today{border-style:dashed}
 .tv-bubble.habit{cursor:pointer;border-radius:12px}
 .tv-bubble.untimed{border-color:var(--tv-accent);color:var(--tv-accent)}
@@ -873,7 +879,9 @@ const CSS = `
 .tv-pill.on.today b{color:inherit}
 
 /* Timeline */
-.tv-scroll{max-height:70vh;overflow-y:auto;overscroll-behavior:contain;border-radius:12px}
+.tv-scroll{border-radius:12px}
+/* Máy tính: timeline có khung cuộn riêng. Điện thoại: cuộn cùng trang, không lồng */
+@media (min-width:760px){.tv-scroll{max-height:70vh;overflow-y:auto;overscroll-behavior:contain}}
 .tv-tgrid{position:relative;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:crosshair}
 .tv-strip{position:absolute;left:${GUTTER}px;right:0;border-radius:4px;pointer-events:none}
 .tv-strip.over{background:color-mix(in srgb,var(--tv-accent) 18%,transparent)}
@@ -901,7 +909,8 @@ const CSS = `
 .tv-sub{font-size:11px;opacity:.75;font-variant-numeric:tabular-nums;margin-top:2px}
 .tv-dur{margin-left:8px;color:var(--tv-red);font-weight:700}
 .tv-ghost{position:absolute;left:${GUTTER}px;right:0;border:2px dashed var(--tv-accent);border-radius:8px;background:color-mix(in srgb,var(--tv-accent) 14%,transparent);font-size:11px;font-weight:700;color:var(--tv-accent);padding:2px 6px;z-index:5;pointer-events:none;box-sizing:border-box}
-.tv-quick{position:absolute;left:${GUTTER}px;right:0;display:flex;gap:6px;z-index:6;background:var(--paper,var(--surface));padding:6px;border:1px solid var(--rule);border-radius:12px;box-shadow:0 8px 20px rgba(0,0,0,.16);cursor:auto}
+.tv-quick{position:absolute;left:${GUTTER}px;right:0;display:grid;gap:8px;z-index:6;background:var(--paper,var(--surface));padding:6px;border:1px solid var(--rule);border-radius:12px;box-shadow:0 8px 20px rgba(0,0,0,.16);cursor:auto}
+.tv-quick-row{display:flex;gap:6px}
 .tv-quick .field{flex:1;min-width:0;font-size:16px}
 .tv-quick .btn{min-width:44px;min-height:44px}
 .tv-untimed{margin-top:14px;display:grid;gap:4px}
@@ -914,8 +923,8 @@ const CSS = `
 .tv-placeholder .tv-panel-head{width:100%}
 .tv-panel-head{display:flex;align-items:flex-start;gap:10px}
 .tv-panel-head>.btn{flex:0 0 auto}
-.tv-sheet-bg{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:50;display:flex;align-items:flex-end}
-.tv-sheet{width:100%;max-height:88vh;overflow-y:auto;background:var(--paper,var(--surface));color:var(--ink);border-radius:20px 20px 0 0;padding:8px 16px calc(20px + env(safe-area-inset-bottom));box-shadow:0 -10px 30px rgba(0,0,0,.25);animation:tv-up .22s ease-out}
+.tv-sheet-bg{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:70;display:flex;align-items:flex-end}
+.tv-sheet{width:100%;max-height:88vh;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;background:var(--paper,var(--surface));color:var(--ink);border-radius:20px 20px 0 0;padding:8px 16px calc(20px + env(safe-area-inset-bottom));box-shadow:0 -10px 30px rgba(0,0,0,.25);animation:tv-up .22s ease-out}
 .tv-sheet .btn{min-height:44px}
 .tv-grabber{width:40px;height:5px;border-radius:3px;background:var(--rule);margin:0 auto 12px}
 @keyframes tv-up{from{transform:translateY(40px);opacity:.4}to{transform:none;opacity:1}}
@@ -930,7 +939,9 @@ const CSS = `
 .tv-fab:active{transform:scale(.95)}
 
 /* Thanh trên cùng của Dashboard */
-.wb-top{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:6px;padding:calc(6px + env(safe-area-inset-top)) 0 6px;background:color-mix(in srgb,var(--paper,#fff) 78%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+/* Nền đặc, KHÔNG dùng backdrop-filter: trên điện thoại nó vừa làm cuộn giật,
+   vừa "nhốt" các lớp position:fixed bên trong (menu bấm không được) */
+.wb-top{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:6px;padding:calc(6px + env(safe-area-inset-top)) 0 6px;background:var(--paper,#fff);border-bottom:1px solid var(--rule-soft)}
 .wb-top .tv-iconbtn:last-child{margin-left:auto}
 @media (prefers-reduced-motion:reduce){.tv-bubble,.tv-sheet{animation:none}}
 `
