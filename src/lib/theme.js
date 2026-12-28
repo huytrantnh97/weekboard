@@ -54,18 +54,24 @@ body.theme-night::after {
   background: linear-gradient(180deg, rgba(6,10,24,.45), rgba(6,10,24,.72));
 }
 
-/* Mặt thẻ mờ đục để nổi khỏi ảnh nền */
-body.theme-night .card,
-body.theme-night .day,
-body.theme-night .panel,
-body.theme-night .modal,
-body.theme-night .pool,
-body.theme-night .resource,
-body.theme-night .archived-topic,
-body.theme-night .field,
-body.theme-night .btn {
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+/* Mặt thẻ mờ đục để nổi khỏi ảnh nền — CHỈ trên máy tính. Trên điện thoại,
+   làm mờ hàng chục thẻ cùng lúc khiến cuộn bị giật, nên thay bằng nền đục hơn. */
+@media (hover: hover) and (min-width: 760px) {
+  body.theme-night .card,
+  body.theme-night .day,
+  body.theme-night .panel,
+  body.theme-night .modal,
+  body.theme-night .pool,
+  body.theme-night .resource,
+  body.theme-night .archived-topic,
+  body.theme-night .field,
+  body.theme-night .btn {
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+}
+@media not all and (hover: hover), (max-width: 759px) {
+  body.theme-night { --surface: rgba(14, 22, 44, 0.9); }
 }
 
 /* index.css tô cứng màu sáng cho ngày đã qua — phải khai lại */
