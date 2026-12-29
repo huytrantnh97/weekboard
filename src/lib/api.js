@@ -34,7 +34,7 @@ export const moveToDay = (id, date, position) =>
 
 /** Đúng các cột có thật trong bảng stuff. Mọi field khác của form bị loại bỏ. */
 const STUFF_COLUMNS = [
-  'topic_id', 'parent_id', 'ignore_focus', 'type', 'title', 'note', 'link', 'status',
+  'topic_id', 'type', 'title', 'note', 'link', 'status',
   'date_mode', 'start_date', 'end_date', 'start_time', 'duration_min', 'deadline', 'planned_date', 'position',
   'freq', 'by_weekday', 'by_monthday', 'repeat_from', 'repeat_until',
 ]
@@ -69,13 +69,7 @@ export function normalise(f) {
   return clean
 }
 
-/* ------------------------------ FOCUS MODE ------------------------------- */
-
-/** Việc con của một stuff (Break down task / Prepare for event). */
-export const createSubtask = (parentId, title) =>
-  createStuff({ type: 'task', title, parent_id: parentId, date_mode: 'none' })
-
-export const setIgnoreFocus = (id, on) => updateStuff(id, { ignore_focus: !!on })
+/* ------------------------- LINK STUFF ↔ RESOURCE ------------------------ */
 
 /** Resource đã gắn với một stuff. */
 export const listLinkedResources = async (stuffId) => {
@@ -116,7 +110,9 @@ export const unlinkResource = (stuffId, resourceId) =>
   supabase.from('stuff_resources').delete()
     .eq('stuff_id', stuffId).eq('resource_id', resourceId).then(ok)
 
-/* ----------------------------- TOPICS ---------------------------- */
+/* ------------------------------ GOALS ------------------------------ */
+// Bảng "topics" trong database chính là bảng GOALS (giữ tên cũ cho tương thích).
+// Mỗi goal có area: health | career | finance | belongings | relationship.
 
 export const listTopics = () =>
   supabase.from('topics').select('*').eq('status', 'open')
@@ -226,6 +222,35 @@ export const updateResource = (id, patch) =>
 
 export const deleteResource = (id) =>
   supabase.from('resources').delete().eq('id', id).then(ok)
+
+/* ---------------------- TOPICS CỦA RESOURCE (nhãn lọc) -------------------- */
+
+export const listResourceTags = () =>
+  supabase.from('resource_tags').select('*').order('name').then(ok)
+
+/** Tạo topic mới; trùng tên (không phân biệt hoa thường) thì trả về topic có sẵn. */
+export async function ensureResourceTag(name) {
+  const n = name.trim()
+  const all = await listResourceTags()
+  const found = all.find((t) => t.name.toLowerCase() === n.toLowerCase())
+  if (found) return found
+  return supabase.from('resource_tags').insert({ name: n }).select().single().then(ok)
+}
+
+export const deleteResourceTag = (id) =>
+  supabase.from('resource_tags').delete().eq('id', id).then(ok)
+
+/** Mọi cặp resource ↔ topic của người đang đăng nhập. */
+export const listResourceTagLinks = () =>
+  supabase.from('resource_tag_links').select('resource_id, tag_id').then(ok)
+
+/** Đặt lại toàn bộ topic của một resource. */
+export async function setResourceTags(resourceId, tagIds) {
+  await supabase.from('resource_tag_links').delete().eq('resource_id', resourceId).then(ok)
+  if (!tagIds.length) return
+  await supabase.from('resource_tag_links')
+    .insert(tagIds.map((tag_id) => ({ resource_id: resourceId, tag_id }))).then(ok)
+}
 
 export const listResourceShares = (resourceId) =>
   supabase.from('resource_shares').select('*')
