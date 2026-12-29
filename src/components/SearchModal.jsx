@@ -4,6 +4,7 @@ import { searchAll } from '../lib/api'
 import { dateText, DAY_LABEL } from '../lib/dates'
 import { getISODay } from 'date-fns'
 import MiniMarkdown from './MiniMarkdown'
+import { areaOf } from '../lib/areas'
 
 const EMPTY = { stuff: [], journal: [], resources: [], reflections: [], topics: [] }
 const TYPE_LABEL = { task: 'task', event: 'event', habit: 'habit' }
@@ -88,7 +89,7 @@ export default function SearchModal({ onClose, onOpenStuff }) {
               ? <a key={r.id} className="search-item" href={r.url}
                    target="_blank" rel="noopener noreferrer">
                   <span className="search-title">{r.title} ↗</span>
-                  <span className="search-meta">{r.note || r.url}</span>
+                  <span className="search-meta">{r.note || (r._viaTopic ? `# ${r._viaTopic}` : hostOf(r.url))}</span>
                 </a>
               : <div key={r.id} className="search-item static">
                   <span className="search-title">{r.title}</span>
@@ -96,12 +97,23 @@ export default function SearchModal({ onClose, onOpenStuff }) {
                 </div>
           )} />
 
-          <Group title="Chủ đề" items={res.topics} render={(t) => (
-            <div key={t.id} className="search-item static">
-              <span className="search-title">{t.title}</span>
-              {t.note && <span className="search-meta">{snip(t.note)}</span>}
-            </div>
-          )} />
+          {/* res.topics = GOALS (bảng "topics" trong database) */}
+          <Group title="Goal" items={res.topics} render={(t) => {
+            const area = areaOf(t.area)
+            return (
+              <div key={t.id} className="search-item static">
+                <span className="search-title">
+                  <span aria-hidden style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%',
+                                             marginRight: 6, background: area?.color ?? 'var(--rule)' }} />
+                  {t.title}
+                </span>
+                <span className="search-meta">
+                  {[area?.label ?? 'Chưa chọn Area', t.status === 'archived' ? 'đã xong' : null,
+                    t.note ? snip(t.note) : null].filter(Boolean).join(' · ')}
+                </span>
+              </div>
+            )
+          }} />
 
           <Group title="Báo cáo Reflect" items={res.reflections} render={(r) => (
             <button key={r.week_start} className="search-item"
@@ -146,6 +158,8 @@ function Group({ title, items, render }) {
     </div>
   )
 }
+
+const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, '') } catch { return url } }
 
 const snip = (s, n = 110) => {
   const t = (s ?? '').replace(/\s+/g, ' ').trim()
