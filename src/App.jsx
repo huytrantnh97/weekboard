@@ -6,12 +6,20 @@ import Planning from './pages/Planning'
 import Done from './pages/Done'
 import Resources from './pages/Resources'
 import PullToRefresh from './components/PullToRefresh'
+import Splash from './components/Splash'
+import './lib/style'   // font + style thống nhất cho toàn app
 
 export default function App() {
   const [session, setSession] = useState(undefined)
   const [page, setPage] = useState('home')
   const [tick, setTick] = useState(0)
   const homeScroll = useRef(0)
+  // Màn hình chờ hiện tối thiểu 0,6 giây cho trọn hiệu ứng, không nháy rồi tắt
+  const [splashMin, setSplashMin] = useState(false)
+  useEffect(() => {
+    const t = setTimeout(() => setSplashMin(true), 600)
+    return () => clearTimeout(t)
+  }, [])
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session))
@@ -37,7 +45,7 @@ export default function App() {
     window.scrollTo(0, page === 'home' ? homeScroll.current : 0)
   }, [page])
 
-  if (session === undefined) return <div className="app" style={{ paddingTop: 80 }}>Đang mở…</div>
+  if (session === undefined || !splashMin) return <Splash />
   if (!session) return <SignIn />
 
   const back = () => go('home')
