@@ -175,7 +175,7 @@ export async function searchAll(query) {
   if (q.length < 2) return { stuff: [], journal: [], resources: [], reflections: [], topics: [] }
   const like = `%${q}%`
 
-  const [stuff, journal, resources, reflections, topics] = await Promise.all([
+  const [stuff, journal, resources, reflections, topics, tagHits] = await Promise.all([
     supabase.from('stuff').select('*')
       .or(`title.ilike.${like},note.ilike.${like},link.ilike.${like}`)
       .limit(40).then(ok),
@@ -188,8 +188,24 @@ export async function searchAll(query) {
       .ilike('content', like).order('week_start', { ascending: false }).limit(10).then(ok),
     supabase.from('topics').select('*')
       .or(`title.ilike.${like},note.ilike.${like}`).limit(10).then(ok),
+    // Resource gắn Topic có tên khớp từ khoá
+    supabase.from('resource_tags').select('id, name').ilike('name', like).limit(10)
+      .then(ok).catch(() => []),
   ])
-  return { stuff, journal, resources, reflections, topics }
+
+  let byTopic = []
+  if (tagHits.length) {
+    const links = await supabase.from('resource_tag_links').select('resource_id, tag_id')
+      .in('tag_id', tagHits.map((t) => t.id)).then(ok).catch(() => [])
+    const ids = [...new Set(links.map((l) => l.resource_id))].filter((id) => !resources.some((r) => r.id === id))
+    if (ids.length) {
+      const nameOf = Object.fromEntries(tagHits.map((t) => [t.id, t.name]))
+      const viaOf = Object.fromEntries(links.map((l) => [l.resource_id, nameOf[l.tag_id]]))
+      byTopic = (await supabase.from('resources').select('*').in('id', ids.slice(0, 20)).then(ok))
+        .map((r) => ({ ...r, _viaTopic: viaOf[r.id] }))
+    }
+  }
+  return { stuff, journal, resources: [...resources, ...byTopic], reflections, topics }
 }
 
 /* ------------------------------- REFLECT --------------------------------- */
