@@ -8,6 +8,8 @@ import {
 } from '../lib/today'
 import { PlusIcon } from './Icons'
 import JournalModal from './JournalModal'
+import { listLinkedResources } from '../lib/api'
+import { areaOf } from '../lib/areas'
 
 const ICON = { task: '', event: '◆', habit: '↻' }
 const MAX_BUBBLES = 6
@@ -69,7 +71,7 @@ const saveView = (v) => { try { localStorage.setItem(VIEW_KEY, v) } catch { /* b
 export default function TodayView({
   days, todayKey, overdue = [],
   onToggle, onEdit, onAdd, onCreate, onSaveNote, onSetDuration,
-  journalByDate = {}, onJournalChange,
+  journalByDate = {}, onJournalChange, goalsById = {},
 }) {
   const now = useNow()
   const nowMin = now.getHours() * 60 + now.getMinutes()
@@ -192,7 +194,7 @@ export default function TodayView({
             <NotePanel key={selected.key} item={selected}
                        isCurrent={selected.key === current?.key}
                        onToggle={onToggle} onEdit={onEdit} onSave={onSaveNote}
-                       onSetDuration={onSetDuration}
+                       onSetDuration={onSetDuration} goal={goalsById[selected.topic_id]}
                        headerRight={journalBtn(notesDay, notesDay === todayKey ? 'Nhật ký hôm nay' : 'Nhật ký')} />
           ) : (
             <div className="tv-placeholder">
@@ -222,6 +224,7 @@ export default function TodayView({
             <NotePanel key={selected.key} item={selected}
                        isCurrent={selected.key === current?.key}
                        onToggle={onToggle} onSave={onSaveNote} onSetDuration={onSetDuration}
+                       goal={goalsById[selected.topic_id]}
                        onEdit={(it) => { setSheetOpen(false); onEdit(it) }}
                        headerRight={(
                          <button type="button" className="btn ghost" aria-label="Đóng"
@@ -656,7 +659,7 @@ function Bubble({ item, index, selected, onSelect }) {
 
 /* ------------------------------ NOTE PANEL ------------------------------ */
 
-function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration, headerRight }) {
+function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration, headerRight, goal }) {
   const [text, setText] = useState(item.note ?? '')
   const [status, setStatus] = useState('')       // '' | dirty | saving | saved | error
   const saved = useRef(item.note ?? '')
@@ -726,6 +729,11 @@ function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration, h
                  ? { color: 'var(--danger)', fontWeight: 600 } : undefined}>
             {meta}
           </div>
+          {goal && (
+            <div className="tv-goal" style={{ '--area': areaOf(goal.area)?.color ?? 'var(--rule)' }}>
+              <i />{goal.title}{areaOf(goal.area) && <span> · {areaOf(goal.area).label}</span>}
+            </div>
+          )}
           {item.deadline && (
             <div className="card-meta"
                  style={deadlineLate || deadlineSoon ? { color: 'var(--danger)', fontWeight: 600 } : undefined}>
@@ -750,6 +758,8 @@ function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration, h
              title={item.link}>Mở link ↗</a>
         )}
       </div>
+
+      <LinkedResources stuffId={item.id} />
 
       <div className="tv-durs">
         <span className="eyebrow" style={{ marginRight: 4 }}>Thời lượng</span>
@@ -779,6 +789,25 @@ function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration, h
       {item.type === 'habit' && (
         <span className="card-meta">Ghi chú và thời lượng dùng chung cho mọi lần của habit này.</span>
       )}
+    </div>
+  )
+}
+
+/** Resource đã link với stuff — bấm để mở ngay khi đang làm việc. */
+function LinkedResources({ stuffId }) {
+  const [list, setList] = useState([])
+  useEffect(() => {
+    let alive = true
+    if (stuffId) listLinkedResources(stuffId).then((r) => { if (alive) setList(r) }).catch(console.warn)
+    return () => { alive = false }
+  }, [stuffId])
+  if (!list.length) return null
+  return (
+    <div className="tv-res">
+      <span className="eyebrow">Resource</span>
+      {list.map((r) => (r.url
+        ? <a key={r.id} className="tv-res-chip" href={r.url} target="_blank" rel="noopener noreferrer">📎 {r.title} ↗</a>
+        : <span key={r.id} className="tv-res-chip">📎 {r.title}</span>))}
     </div>
   )
 }
@@ -929,6 +958,11 @@ const CSS = `
 .tv-grabber{width:40px;height:5px;border-radius:3px;background:var(--rule);margin:0 auto 12px}
 @keyframes tv-up{from{transform:translateY(40px);opacity:.4}to{transform:none;opacity:1}}
 .tv-durs{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.tv-goal{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;margin-top:4px}
+.tv-goal i{width:8px;height:8px;border-radius:50%;background:var(--area)}
+.tv-goal span{font-weight:400;opacity:.55}
+.tv-res{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.tv-res-chip{font-size:13px;padding:6px 12px;border-radius:99px;background:var(--rule-soft);color:var(--ink);text-decoration:none;min-height:34px;display:inline-flex;align-items:center}
 .tv-chip{font:inherit;font-size:13px;padding:6px 12px;border-radius:99px;border:1px solid var(--rule);background:transparent;color:var(--ink);cursor:pointer;min-height:36px}
 .tv-chip.on{background:var(--tv-accent);border-color:var(--tv-accent);color:#fff}
 .tv-note{min-height:200px;resize:vertical;line-height:1.5;font-size:16px}

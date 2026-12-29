@@ -1,5 +1,9 @@
-import { useState } from 'react'
-import { createStuff, updateStuff, deleteStuff, normalise } from '../lib/api'
+import { useEffect, useState } from 'react'
+import {
+  createStuff, updateStuff, deleteStuff, normalise,
+  listResources, listLinkedResources, linkResource, unlinkResource,
+} from '../lib/api'
+import { AREAS } from '../lib/areas'
 import { DAY_LABEL } from '../lib/dates'
 import { DateField, MonthField } from './DateField'
 import ShareBox from './ShareBox'
@@ -53,6 +57,23 @@ export default function StuffForm({ item = null, topics = [], defaultDate = null
   })
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
+  // Resource liên quan: đang sửa → link/bỏ link ngay; thêm mới → link sau khi lưu
+  const [allResources, setAllResources] = useState([])
+  const [linked, setLinked] = useState([])
+  useEffect(() => {
+    listResources().then(setAllResources).catch(console.warn)
+    if (item?.id) listLinkedResources(item.id).then(setLinked).catch(console.warn)
+  }, [item?.id])
+  const addResource = async (id) => {
+    const r = allResources.find((x) => x.id === id)
+    if (!r || linked.some((x) => x.id === id)) return
+    if (item?.id) await linkResource(item.id, id)
+    setLinked((l) => [...l, r])
+  }
+  const removeResource = async (id) => {
+    if (item?.id) await unlinkResource(item.id, id)
+    setLinked((l) => l.filter((x) => x.id !== id))
+  }
   const editing = !!item
   // Người mới (chưa lưu) luôn là chủ. Đang sửa: chỉ chủ mới thấy Xoá / Chia sẻ —
   // người được người khác chia sẻ cho chỉ xem/sửa nội dung, không quản lý quyền.
@@ -93,7 +114,10 @@ export default function StuffForm({ item = null, topics = [], defaultDate = null
 
       // normalise() lọc về đúng các cột có thật — cả hai nhánh đều phải qua đây
       if (editing) await updateStuff(item.id, normalise(payload))
-      else await createStuff(payload)
+      else {
+        const created = await createStuff(payload)
+        for (const r of linked) await linkResource(created.id, r.id)
+      }
       onSaved?.()
     } catch (e2) {
       setErr(e2.message ?? String(e2))
@@ -238,12 +262,54 @@ export default function StuffForm({ item = null, topics = [], defaultDate = null
         </span>
       </Row>
 
-      <Row label="Chủ đề">
+      <Row label="Goal (không bắt buộc)">
         <select className="field" value={f.topic_id ?? ''}
                 onChange={(e) => set('topic_id', e.target.value || null)}>
-          <option value="">— không —</option>
-          {topics.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
+          <option value="">— Không thuộc goal nào —</option>
+          {/* topics = goals; xếp theo 5 Area */}
+          {AREAS.map((a) => {
+            const gs = topics.filter((t) => t.area === a.key)
+            return gs.length > 0 && (
+              <optgroup key={a.key} label={a.label}>
+                {gs.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
+              </optgroup>
+            )
+          })}
+          {topics.filter((t) => !AREAS.some((a) => a.key === t.area)).map((t) => (
+            <option key={t.id} value={t.id}>{t.title}</option>
+          ))}
         </select>
+      </Row>
+
+      <Row label="Resource liên quan">
+        <div style={{ display: 'grid', gap: 6, width: '100%' }}>
+          {linked.length > 0 && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {linked.map((r) => (
+                <span key={r.id} className="share-chip">
+                  {r.url
+                    ? <a href={r.url} target="_blank" rel="noopener noreferrer"
+                         style={{ color: 'inherit' }}>{r.title} ↗</a>
+                    : r.title}
+                  <button type="button" onClick={() => removeResource(r.id)}
+                          aria-label={`Bỏ link ${r.title}`}>×</button>
+                </span>
+              ))}
+            </div>
+          )}
+          {allResources.some((r) => !linked.some((x) => x.id === r.id)) && (
+            <select className="field" value=""
+                    onChange={(e) => e.target.value && addResource(e.target.value)}>
+              <option value="">+ Gắn resource…</option>
+              {allResources.filter((r) => !linked.some((x) => x.id === r.id)).map((r) => (
+                <option key={r.id} value={r.id}>{r.title}</option>
+              ))}
+            </select>
+          )}
+          {allResources.length === 0 && (
+            <span className="card-meta">Chưa có resource nào (thêm ở mục Resource).</span>
+          )}
+        </div>
       </Row>
 
       {editing && !isOwner && (
