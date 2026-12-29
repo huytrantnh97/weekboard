@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  listResources, createResource, updateResource, deleteResource, listTopics,
+  listResources, createResource, updateResource, deleteResource,
+  listResourceTags, listResourceTagLinks, ensureResourceTag, setResourceTags, deleteResourceTag,
 } from '../lib/api'
 import { PlusIcon, BackIcon } from '../components/Icons'
 import ShareBox from '../components/ShareBox'
@@ -8,28 +9,52 @@ import { peek, put } from '../lib/cache'
 
 export default function Resources({ onBack, meId }) {
   const [items, setItems] = useState(() => peek('resources')?.items ?? [])
-  const [topics, setTopics] = useState(() => peek('resources')?.topics ?? [])
+  // Topics = nhãn để lọc resource; mỗi resource gắn được nhiều topic
+  const [tags, setTags] = useState(() => peek('resources')?.tags ?? [])
+  const [links, setLinks] = useState(() => peek('resources')?.links ?? [])
   const [loaded, setLoaded] = useState(() => !!peek('resources'))
   const [editing, setEditing] = useState(undefined)   // undefined = đóng, null = thêm mới
   const [q, setQ] = useState('')
+  const [filter, setFilter] = useState(null)           // id topic đang lọc
+  const [manage, setManage] = useState(false)
 
   const load = async () => {
-    const [r, t] = await Promise.all([listResources(), listTopics()])
-    setItems(r); setTopics(t); setLoaded(true)
-    put('resources', { items: r, topics: t })
+    const [r, t, l] = await Promise.all([listResources(), listResourceTags(), listResourceTagLinks()])
+    setItems(r); setTags(t); setLinks(l); setLoaded(true)
+    put('resources', { items: r, tags: t, links: l })
   }
   useEffect(() => { load() }, [])
 
-  const topicsById = useMemo(
-    () => Object.fromEntries(topics.map((t) => [t.id, t])), [topics])
+  const tagsById = useMemo(() => Object.fromEntries(tags.map((t) => [t.id, t])), [tags])
+  /** resource id → danh sách topic */
+  const tagsOf = useMemo(() => {
+    const m = {}
+    for (const l of links) if (tagsById[l.tag_id]) (m[l.resource_id] ??= []).push(tagsById[l.tag_id])
+    for (const k of Object.keys(m)) m[k].sort((a, b) => a.name.localeCompare(b.name, 'vi'))
+    return m
+  }, [links, tagsById])
+  const countOf = useMemo(() => {
+    const c = {}
+    for (const l of links) c[l.tag_id] = (c[l.tag_id] ?? 0) + 1
+    return c
+  }, [links])
 
   const shown = useMemo(() => {
     const k = q.trim().toLowerCase()
-    if (!k) return items
-    return items.filter((r) =>
-      [r.title, r.note, r.url, topicsById[r.topic_id]?.title]
-        .filter(Boolean).some((v) => v.toLowerCase().includes(k)))
-  }, [items, q, topicsById])
+    return items.filter((r) => {
+      if (filter && !(tagsOf[r.id] ?? []).some((t) => t.id === filter)) return false
+      if (!k) return true
+      return [r.title, r.note, r.url, ...(tagsOf[r.id] ?? []).map((t) => t.name)]
+        .filter(Boolean).some((v) => v.toLowerCase().includes(k))
+    })
+  }, [items, q, filter, tagsOf])
+
+  const removeTag = async (t) => {
+    if (!confirm(`Xoá topic "${t.name}"? Resource vẫn được giữ, chỉ gỡ nhãn này.`)) return
+    await deleteResourceTag(t.id)
+    if (filter === t.id) setFilter(null)
+    load()
+  }
 
   const remove = async (r) => {
     if (!confirm(`Xoá "${r.title}"?\n\nKhông thể hoàn tác.`)) return false
@@ -55,6 +80,31 @@ export default function Resources({ onBack, meId }) {
 
       <style>{CSS}</style>
 
+      {tags.length > 0 && (
+        <div className="rs-filter" role="tablist" aria-label="Lọc theo topic">
+          <button type="button" role="tab" aria-selected={!filter}
+                  className={`rs-fchip ${!filter ? 'on' : ''}`} onClick={() => setFilter(null)}>
+            Tất cả <small>{items.length}</small>
+          </button>
+          {tags.map((t) => (
+            <span key={t.id} className="rs-fwrap">
+              <button type="button" role="tab" aria-selected={filter === t.id}
+                      className={`rs-fchip ${filter === t.id ? 'on' : ''}`}
+                      onClick={() => setFilter(filter === t.id ? null : t.id)}>
+                {t.name} <small>{countOf[t.id] ?? 0}</small>
+              </button>
+              {manage && (
+                <button type="button" className="rs-fdel" aria-label={`Xoá topic ${t.name}`}
+                        onClick={() => removeTag(t)}>×</button>
+              )}
+            </span>
+          ))}
+          <button type="button" className="rs-fmanage" onClick={() => setManage((v) => !v)}>
+            {manage ? 'Xong' : 'Quản lý'}
+          </button>
+        </div>
+      )}
+
       {!loaded && (
         <div className="rs-gallery">
           {[0, 1, 2, 3].map((i) => <div key={i} className="skel" style={{ height: 120, borderRadius: 12 }} />)}
@@ -71,7 +121,7 @@ export default function Resources({ onBack, meId }) {
         {shown.map((r) => {
           // meId chưa truyền xuống thì coi như của mình, tránh khoá nhầm nút
           const isOwner = !meId || r.user_id === meId
-          const topic = r.topic_id && topicsById[r.topic_id]
+          const rt = tagsOf[r.id] ?? []
           return (
             <div key={r.id} className="rs-card" role="button" tabIndex={0}
                  title={r.title}
@@ -87,9 +137,9 @@ export default function Resources({ onBack, meId }) {
               </div>
               <div className="rs-title">{r.title}</div>
               {r.note && <div className="rs-note">{r.note}</div>}
-              {(topic || !isOwner) && (
+              {(rt.length > 0 || !isOwner) && (
                 <div className="rs-tags">
-                  {topic && <span className="rs-tag">{topic.title}</span>}
+                  {rt.map((t) => <span key={t.id} className="rs-tag"># {t.name}</span>)}
                   {!isOwner && <span className="rs-tag">👥 được chia sẻ</span>}
                 </div>
               )}
@@ -99,7 +149,8 @@ export default function Resources({ onBack, meId }) {
       </div>
 
       {editing !== undefined && (
-        <ResourceForm item={editing} topics={topics} meId={meId}
+        <ResourceForm item={editing} tags={tags} initialTags={editing ? (tagsOf[editing.id] ?? []) : []}
+                      meId={meId}
                       onClose={() => setEditing(undefined)}
                       onSaved={() => { setEditing(undefined); load() }}
                       onDelete={async (r) => { if (await remove(r)) setEditing(undefined) }} />
@@ -108,13 +159,24 @@ export default function Resources({ onBack, meId }) {
   )
 }
 
-function ResourceForm({ item, topics, meId, onClose, onSaved, onDelete }) {
+function ResourceForm({ item, tags, initialTags, meId, onClose, onSaved, onDelete }) {
   const [f, setF] = useState(() => ({
     title: item?.title ?? '',
     url: item?.url ?? '',
     note: item?.note ?? '',
-    topic_id: item?.topic_id ?? null,
   }))
+  // Topic đã chọn: { id?, name } — id rỗng nghĩa là topic mới, tạo khi bấm Lưu
+  const [picked, setPicked] = useState(() => initialTags.map((t) => ({ id: t.id, name: t.name })))
+  const [tagDraft, setTagDraft] = useState('')
+  const addTag = (name) => {
+    const n = name.trim()
+    if (!n || picked.some((p) => p.name.toLowerCase() === n.toLowerCase())) { setTagDraft(''); return }
+    const ex = tags.find((t) => t.name.toLowerCase() === n.toLowerCase())
+    setPicked((p) => [...p, ex ? { id: ex.id, name: ex.name } : { name: n }])
+    setTagDraft('')
+  }
+  const suggestions = tags.filter((t) => !picked.some((p) => p.id === t.id)
+    && (!tagDraft.trim() || t.name.toLowerCase().includes(tagDraft.trim().toLowerCase())))
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }))
@@ -131,10 +193,14 @@ function ResourceForm({ item, topics, meId, onClose, onSaved, onDelete }) {
         title: f.title.trim(),
         url: f.url.trim() || null,
         note: f.note.trim() || null,
-        topic_id: f.topic_id || null,
       }
-      if (item) await updateResource(item.id, payload)
-      else await createResource(payload)
+      const saved = item ? await updateResource(item.id, payload) : await createResource(payload)
+      // Topic gõ chưa kịp bấm Enter cũng được tính
+      const all = tagDraft.trim() && !picked.some((p) => p.name.toLowerCase() === tagDraft.trim().toLowerCase())
+        ? [...picked, { name: tagDraft.trim() }] : picked
+      const ids = []
+      for (const p of all) ids.push(p.id ?? (await ensureResourceTag(p.name)).id)
+      await setResourceTags(saved.id, ids)
       onSaved()
     } catch (e2) {
       setErr(e2.message ?? String(e2))
@@ -168,12 +234,34 @@ function ResourceForm({ item, topics, meId, onClose, onSaved, onDelete }) {
                     value={f.note} onChange={(e) => set('note', e.target.value)} />
 
           <div>
-            <div className="eyebrow" style={{ marginBottom: 6 }}>Chủ đề</div>
-            <select className="field" value={f.topic_id ?? ''}
-                    onChange={(e) => set('topic_id', e.target.value || null)}>
-              <option value="">— không —</option>
-              {topics.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
-            </select>
+            <div className="eyebrow" style={{ marginBottom: 6 }}>Topics (để lọc, gắn được nhiều)</div>
+            {picked.length > 0 && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+                {picked.map((p) => (
+                  <span key={p.id ?? p.name} className="share-chip">
+                    # {p.name}{!p.id && ' (mới)'}
+                    <button type="button" aria-label={`Bỏ topic ${p.name}`}
+                            onClick={() => setPicked((x) => x.filter((y) => y !== p))}>×</button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 6 }}>
+              <input className="field" placeholder="Gõ topic rồi Enter (vd: Sách, BESS, Thiết kế…)"
+                     value={tagDraft} onChange={(e) => setTagDraft(e.target.value)}
+                     onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(tagDraft) } }} />
+              <button type="button" className="btn" disabled={!tagDraft.trim()}
+                      style={{ flex: '0 0 auto' }} onClick={() => addTag(tagDraft)}>Thêm</button>
+            </div>
+            {suggestions.length > 0 && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
+                {suggestions.slice(0, 12).map((t) => (
+                  <button key={t.id} type="button" className="rs-fchip" onClick={() => addTag(t.name)}>
+                    + {t.name}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {item && !isOwner && (
@@ -229,6 +317,14 @@ function Thumb({ url, title }) {
 
 // Dùng biến màu của theme nên tự đổi theo nền sáng/tối.
 const CSS = `
+.rs-filter{display:flex;gap:6px;overflow-x:auto;padding:12px 0 2px;margin:0 -2px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.rs-filter::-webkit-scrollbar{display:none}
+.rs-fwrap{display:inline-flex;align-items:center;flex:0 0 auto}
+.rs-fchip{flex:0 0 auto;font:inherit;font-size:13px;min-height:36px;padding:4px 12px;border-radius:99px;border:1px solid var(--rule);background:var(--surface);color:var(--ink);cursor:pointer;white-space:nowrap}
+.rs-fchip small{opacity:.5;margin-left:2px}
+.rs-fchip.on{background:var(--ink);border-color:var(--ink);color:var(--paper,#fff)}
+.rs-fdel{width:28px;height:28px;margin-left:-6px;border-radius:50%;border:none;background:var(--danger);color:#fff;cursor:pointer}
+.rs-fmanage{flex:0 0 auto;font:inherit;font-size:12px;background:none;border:none;color:var(--ink);opacity:.55;text-decoration:underline;cursor:pointer;padding:0 6px}
 .rs-gallery{margin-top:16px;display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
 .rs-card{display:flex;flex-direction:column;gap:8px;padding:14px;border:1px solid var(--rule);border-radius:12px;background:var(--surface);color:var(--ink);cursor:pointer;min-width:0;transition:transform .12s,box-shadow .12s}
 .rs-card:hover{transform:translateY(-2px);box-shadow:0 8px 20px rgba(0,0,0,.10)}

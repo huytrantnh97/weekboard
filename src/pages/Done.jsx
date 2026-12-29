@@ -125,7 +125,7 @@ export default function Done({ onBack, meId }) {
 
   const restore = async (id) => { await restoreTopic(id); load() }
   const removeTopic = async (t) => {
-    if (!confirm(`Xoá vĩnh viễn chủ đề "${t.title}"?\n\nKhông thể hoàn tác.`)) return
+    if (!confirm(`Xoá vĩnh viễn goal "${t.title}"?\n\nKhông thể hoàn tác.`)) return
     await deleteTopic(t.id)
     load()
   }
@@ -215,12 +215,12 @@ export default function Done({ onBack, meId }) {
 
       <section className="section">
         <div className="section-head">
-          <h2>Chủ đề / mục tiêu đã xong</h2>
+          <h2>Goals đã xong</h2>
           <span className="count">{archived.length}</span>
         </div>
         <div style={{ marginTop: 12, display: 'grid', gap: 8 }}>
           {archived.length === 0
-            ? <div className="empty">Chưa lưu trữ chủ đề nào.</div>
+            ? <div className="empty">Chưa có goal nào đã xong.</div>
             : archived.map((t) => (
               <div key={t.id} className="archived-topic">
                 <span>{t.title}</span>

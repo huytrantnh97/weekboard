@@ -14,7 +14,7 @@ import { stripDragId, parseDrop, hhmm } from '../lib/today'
 import { peek, put } from '../lib/cache'
 import StuffCard, { isLateToday } from '../components/StuffCard'
 import GroupedItems from '../components/GroupedItems'
-import Topics from '../components/Topics'
+import Goals from '../components/Goals'
 import StuffForm from '../components/StuffForm'
 import ReflectModal from '../components/ReflectModal'
 import SearchModal from '../components/SearchModal'
@@ -77,9 +77,8 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
   // dữ liệu cũ vẫn hiện trong lúc chờ nên không bị nháy.
   useEffect(() => { if (active) load() }, [active, refreshKey])  // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Việc con (parent_id) không lẫn vào timeline và các mục bên dưới,
-  // không lẫn vào lưới tuần và các mục bên dưới.
-  const roots = useMemo(() => stuff.filter((s) => !s.parent_id), [stuff])
+  // (Trước đây lọc bỏ việc con của Chế độ tập trung — tính năng đã bỏ, giữ tên biến cho gọn)
+  const roots = stuff
 
   const week = useMemo(() => buildWeek(h.thisStart, roots, logs), [roots, logs, h])
   const topicsById = useMemo(() => Object.fromEntries(topics.map((t) => [t.id, t])), [topics])
@@ -275,7 +274,8 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
           onSaveNote={saveNote}
           onSetDuration={setDuration}
           journalByDate={journal}
-          onJournalChange={load} />
+          onJournalChange={load}
+          goalsById={topicsById} />
 
       {unscheduled.length > 0 && (
         <Section title="Chưa sắp lịch" count={unscheduled.length}
@@ -306,8 +306,9 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
         </DragOverlay>
       </DndContext>
 
-      <Section title="Topics / Goals to brainstorm" count={topics.length}>
-        <Topics topics={topics} stuff={roots} onChanged={load} />
+      {/* Bảng "topics" trong database = GOALS; mỗi goal thuộc 1 trong 5 Area */}
+      <Section title="Goals to Brainstorm" count={topics.length}>
+        <Goals goals={topics} stuff={roots} onChanged={load} onOpenStuff={openEditor} />
       </Section>
 
       {editing !== undefined && (
