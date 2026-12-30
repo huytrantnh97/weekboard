@@ -34,7 +34,7 @@ export const moveToDay = (id, date, position) =>
 
 /** Đúng các cột có thật trong bảng stuff. Mọi field khác của form bị loại bỏ. */
 const STUFF_COLUMNS = [
-  'topic_id', 'type', 'title', 'note', 'link', 'status',
+  'topic_id', 'parent_id', 'type', 'title', 'note', 'link', 'status',
   'date_mode', 'start_date', 'end_date', 'start_time', 'duration_min', 'deadline', 'planned_date', 'position',
   'freq', 'by_weekday', 'by_monthday', 'repeat_from', 'repeat_until',
 ]
@@ -68,6 +68,20 @@ export function normalise(f) {
   }
   return clean
 }
+
+/* -------------------------------- VIỆC CON -------------------------------- */
+
+/** Việc con của một việc mẹ (chỉ một cấp). */
+export const listChildren = (parentId) =>
+  supabase.from('stuff').select('*').eq('parent_id', parentId)
+    .neq('status', 'cancelled').order('position', { ascending: true }).then(ok)
+
+/** Tạo việc con từ việc mẹ — kế thừa Goal của việc mẹ. */
+export const createChild = (parent, title) =>
+  createStuff({
+    type: 'task', title, parent_id: parent.id, topic_id: parent.topic_id ?? null,
+    date_mode: 'none', position: Date.now(),
+  })
 
 /* ------------------------- LINK STUFF ↔ RESOURCE ------------------------ */
 
