@@ -77,10 +77,31 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
   // dữ liệu cũ vẫn hiện trong lúc chờ nên không bị nháy.
   useEffect(() => { if (active) load() }, [active, refreshKey])  // eslint-disable-line react-hooks/exhaustive-deps
 
-  // (Trước đây lọc bỏ việc con của Chế độ tập trung — tính năng đã bỏ, giữ tên biến cho gọn)
-  const roots = stuff
+  /**
+   * Việc con (parent_id) chỉ tạo từ việc mẹ.
+   *  - all:   mọi stuff, việc mẹ có thêm _kids = { done, total }, việc con có _parentTitle
+   *  - roots: chỉ việc gốc — dùng cho các mục No date / Next week… và Goals
+   * Việc con CÓ ngày vẫn hiện trên lịch (là việc thật cần làm); chưa có ngày thì
+   * chỉ nằm trong việc mẹ.
+   */
+  const all = useMemo(() => {
+    const kids = {}
+    const title = {}
+    for (const s of stuff) {
+      title[s.id] = s.title
+      if (s.parent_id) {
+        const k = (kids[s.parent_id] ??= { done: 0, total: 0 })
+        k.total++
+        if (s.status === 'done') k.done++
+      }
+    }
+    return stuff.map((s) => (kids[s.id] || s.parent_id
+      ? { ...s, ...(kids[s.id] ? { _kids: kids[s.id] } : {}), ...(s.parent_id ? { _parentTitle: title[s.parent_id] } : {}) }
+      : s))
+  }, [stuff])
+  const roots = useMemo(() => all.filter((s) => !s.parent_id), [all])
 
-  const week = useMemo(() => buildWeek(h.thisStart, roots, logs), [roots, logs, h])
+  const week = useMemo(() => buildWeek(h.thisStart, all, logs), [all, logs, h])
   const topicsById = useMemo(() => Object.fromEntries(topics.map((t) => [t.id, t])), [topics])
 
   // Các nhóm còn lại: bỏ habit (habit chỉ hiện trong lưới tuần) và bỏ việc đã xong
@@ -96,8 +117,8 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
   }, [roots, h])
 
   const overdue = useMemo(
-    () => sortStuff(roots.filter((s) => s.type !== 'habit' && isOverdue(s, h)), h),
-    [roots, h])
+    () => sortStuff(all.filter((s) => s.type !== 'habit' && isOverdue(s, h)), h),
+    [all, h])
 
   /**
    * Việc thuộc về tuần này nhưng CHƯA được xếp vào ngày cụ thể — thường do
@@ -145,7 +166,7 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
   }
 
   /** Mở form sửa. Habit trong lưới tuần → sửa quy tắc lặp của habit gốc. */
-  const openEditor = (item) => setEditing(stuff.find((s) => s.id === item.id) ?? item)
+  const openEditor = (item) => setEditing(all.find((s) => s.id === item.id) ?? item)
 
   /** Nút + ở cột timeline: thêm session, điền sẵn ngày hôm nay. */
   const openNew = (dateKey) => { setNewDate(dateKey || iso(h.today)); setEditing(null) }
@@ -275,6 +296,8 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
           onSetDuration={setDuration}
           journalByDate={journal}
           onJournalChange={load}
+          onChanged={load}
+          onOpenStuff={openEditor}
           goalsById={topicsById} />
 
       {unscheduled.length > 0 && (
@@ -314,7 +337,8 @@ export default function Dashboard({ onOpenPlanning, onOpenDone, onOpenResources,
       {editing !== undefined && (
         <div className="modal-bg" onClick={closeEditor}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <StuffForm item={editing} topics={topics} meId={meId}
+            <StuffForm key={editing?.id ?? 'new'} item={editing} topics={topics} meId={meId}
+                       onOpenStuff={openEditor} onChanged={load}
                        defaultDate={editing === null ? newDate : null}
                        onSaved={afterWrite} onDeleted={afterWrite} onCancel={closeEditor} />
           </div>

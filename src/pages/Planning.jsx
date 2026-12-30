@@ -48,10 +48,11 @@ export default function Planning({ onDone }) {
   }
   useEffect(() => { load() }, [])
 
-  // Việc con chỉ hiện bên trong việc cha (Focus mode), không xếp lịch riêng
+  // Việc con chưa có ngày chỉ nằm trong việc mẹ, không vào hàng chờ
   const roots = useMemo(() => stuff.filter((s) => !s.parent_id), [stuff])
 
-  const week = useMemo(() => buildWeek(h.nextStart, roots, logs), [roots, logs, h])
+  // Lịch tuần sau hiện cả việc con đã có ngày; hàng chờ (pool) chỉ lấy việc gốc
+  const week = useMemo(() => buildWeek(h.nextStart, stuff, logs), [stuff, logs, h])
 
   /** Việc đã trễ hạn — cần được xếp lại chứ không thể bỏ quên. */
   const isOverdue = (s) => s.status === 'open' && s.type !== 'habit'
