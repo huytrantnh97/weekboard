@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import {
   createStuff, updateStuff, deleteStuff, normalise,
   listResources, listLinkedResources, linkResource, unlinkResource,
+  listShareTargets, shareStuff, notifyShare, listChildren,
 } from '../lib/api'
+import Subtasks from './Subtasks'
 import { AREAS } from '../lib/areas'
 import { DAY_LABEL } from '../lib/dates'
 import { DateField, MonthField } from './DateField'
@@ -49,7 +51,8 @@ function fromItem(it) {
  * item = stuff → sửa, hiện thêm nút Xoá
  */
 export default function StuffForm({ item = null, topics = [], defaultDate = null, meId = null,
-                                    defaultType = null, onSaved, onCancel, onDeleted }) {
+                                    defaultType = null, onSaved, onCancel, onDeleted,
+                                    onOpenStuff, onChanged }) {
   const [f, setF] = useState(() => {
     const base = !item && defaultType ? { ...fromItem(null), type: defaultType } : fromItem(item)
     if (!item && defaultDate) return { ...base, date_mode: 'single', start_date: defaultDate }
@@ -70,6 +73,13 @@ export default function StuffForm({ item = null, topics = [], defaultDate = null
     if (item?.id) await linkResource(item.id, id)
     setLinked((l) => [...l, r])
   }
+  // Chia sẻ ngay khi thêm mới: chọn trước, chia sẻ sau khi lưu xong
+  const [targets, setTargets] = useState([])
+  const [shareTo, setShareTo] = useState([])
+  useEffect(() => {
+    if (!item) listShareTargets().then(setTargets).catch(console.warn)
+  }, [item])
+
   const removeResource = async (id) => {
     if (item?.id) await unlinkResource(item.id, id)
     setLinked((l) => l.filter((x) => x.id !== id))
@@ -117,6 +127,11 @@ export default function StuffForm({ item = null, topics = [], defaultDate = null
       else {
         const created = await createStuff(payload)
         for (const r of linked) await linkResource(created.id, r.id)
+        for (const email of shareTo) {
+          await shareStuff(created.id, email)
+          // Báo Telegram cho người nhận; lỗi ở đây không làm hỏng việc chia sẻ
+          try { await notifyShare('stuff', created.id, email) } catch (e3) { console.warn(e3) }
+        }
       }
       onSaved?.()
     } catch (e2) {
@@ -127,7 +142,9 @@ export default function StuffForm({ item = null, topics = [], defaultDate = null
   }
 
   const remove = async () => {
-    if (!confirm(`Xoá "${item.title}"?\n\nKhông thể hoàn tác.`)) return
+    const kids = item.parent_id ? [] : await listChildren(item.id).catch(() => [])
+    const extra = kids.length ? `\nCả ${kids.length} việc con cũng bị xoá theo.` : ''
+    if (!confirm(`Xoá "${item.title}"?${extra}\n\nKhông thể hoàn tác.`)) return
     setBusy(true)
     try { await deleteStuff(item.id); onDeleted?.() }
     catch (e2) { setErr(e2.message ?? String(e2)); setBusy(false) }
@@ -137,6 +154,9 @@ export default function StuffForm({ item = null, topics = [], defaultDate = null
     <form onSubmit={save} style={{ display: 'grid', gap: 12 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
         <h2>{editing ? 'Sửa' : 'Thêm mới'}</h2>
+        {item?.parent_id && (
+          <span className="card-meta">↳ Việc con của: {item._parentTitle ?? 'việc mẹ'}</span>
+        )}
         <button className="btn ghost" type="button" style={{ marginLeft: 'auto' }}
                 onClick={onCancel}>Đóng</button>
       </div>
@@ -312,6 +332,13 @@ export default function StuffForm({ item = null, topics = [], defaultDate = null
         </div>
       </Row>
 
+      {/* Việc mẹ: chia nhỏ thành việc con. Việc con thì không có việc con (một cấp). */}
+      {editing && f.type !== 'habit' && !item.parent_id && (
+        <div style={{ borderTop: '1px solid var(--rule-soft)', paddingTop: 12 }}>
+          <Subtasks parent={item} onOpen={onOpenStuff} onChanged={onChanged} />
+        </div>
+      )}
+
       {editing && !isOwner && (
         <p className="card-meta">Việc này được người khác chia sẻ với bạn.</p>
       )}
@@ -319,6 +346,33 @@ export default function StuffForm({ item = null, topics = [], defaultDate = null
       {editing && isOwner && (
         <div style={{ borderTop: '1px solid var(--rule-soft)', paddingTop: 12 }}>
           <ShareBox id={item.id} kind="stuff" />
+        </div>
+      )}
+
+      {!editing && targets.length > 0 && (
+        <div style={{ borderTop: '1px solid var(--rule-soft)', paddingTop: 12 }}>
+          <div className="eyebrow" style={{ marginBottom: 6 }}>Chia sẻ với</div>
+          {shareTo.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+              {shareTo.map((email) => (
+                <span className="share-chip" key={email}>
+                  {email.replace('@weekboard.local', '')}
+                  <button type="button" aria-label={`Bỏ chia sẻ với ${email}`}
+                          onClick={() => setShareTo((x) => x.filter((y) => y !== email))}>×</button>
+                </span>
+              ))}
+            </div>
+          )}
+          {targets.some((t) => !shareTo.includes(t)) && (
+            <select className="field" value=""
+                    onChange={(e) => e.target.value && setShareTo((x) => [...x, e.target.value])}>
+              <option value="">— Chọn người để chia sẻ —</option>
+              {targets.filter((t) => !shareTo.includes(t)).map((t) => (
+                <option key={t} value={t}>{t.replace('@weekboard.local', '')}</option>
+              ))}
+            </select>
+          )}
+          <p className="card-meta" style={{ margin: '6px 0 0' }}>Sẽ chia sẻ ngay khi bấm Lưu.</p>
         </div>
       )}
 

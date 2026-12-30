@@ -10,6 +10,7 @@ import { PlusIcon } from './Icons'
 import JournalModal from './JournalModal'
 import { listLinkedResources } from '../lib/api'
 import { areaOf } from '../lib/areas'
+import Subtasks, { ProgressRing } from './Subtasks'
 
 const ICON = { task: '', event: '◆', habit: '↻' }
 const MAX_BUBBLES = 6
@@ -71,7 +72,7 @@ const saveView = (v) => { try { localStorage.setItem(VIEW_KEY, v) } catch { /* b
 export default function TodayView({
   days, todayKey, overdue = [],
   onToggle, onEdit, onAdd, onCreate, onSaveNote, onSetDuration,
-  journalByDate = {}, onJournalChange, goalsById = {},
+  journalByDate = {}, onJournalChange, goalsById = {}, onChanged, onOpenStuff,
 }) {
   const now = useNow()
   const nowMin = now.getHours() * 60 + now.getMinutes()
@@ -195,6 +196,7 @@ export default function TodayView({
                        isCurrent={selected.key === current?.key}
                        onToggle={onToggle} onEdit={onEdit} onSave={onSaveNote}
                        onSetDuration={onSetDuration} goal={goalsById[selected.topic_id]}
+                       onChanged={onChanged} onOpenStuff={onOpenStuff}
                        headerRight={journalBtn(notesDay, notesDay === todayKey ? 'Nhật ký hôm nay' : 'Nhật ký')} />
           ) : (
             <div className="tv-placeholder">
@@ -225,6 +227,8 @@ export default function TodayView({
                        isCurrent={selected.key === current?.key}
                        onToggle={onToggle} onSave={onSaveNote} onSetDuration={onSetDuration}
                        goal={goalsById[selected.topic_id]}
+                       onChanged={onChanged}
+                       onOpenStuff={(it) => { setSheetOpen(false); onOpenStuff?.(it) }}
                        onEdit={(it) => { setSheetOpen(false); onEdit(it) }}
                        headerRight={(
                          <button type="button" className="btn ghost" aria-label="Đóng"
@@ -332,7 +336,9 @@ function AgendaItem({ item, selected, onSelect, isNext, nowMin }) {
       <div className="wa-t">
         {ICON[item.type] && <span aria-hidden className="tv-icon">{ICON[item.type]}</span>}
         {item.title}
+        {item._kids && <> <ProgressRing kids={item._kids} size={14} /></>}
       </div>
+      {item.parent_id && item._parentTitle && <div className="wa-parent">↳ {item._parentTitle}</div>}
       {item.start_time && <div className="wa-time">{rangeOf(item)}</div>}
       {item._state === 'current' && <div className="wa-note now">Đang diễn ra</div>}
       {isNext && <div className="wa-note">Bắt đầu sau {inText(item._s - nowMin)}</div>}
@@ -577,6 +583,7 @@ function Block({ item, top, lane = { lane: 0, lanes: 1 }, selected, onSelect, on
         <div className="tv-title">
           {ICON[item.type] && <span aria-hidden className="tv-icon">{ICON[item.type]}</span>}
           {item.title}
+          {item._kids && <> <ProgressRing kids={item._kids} size={13} /></>}
         </div>
         {h >= 40 && (
           <div className="tv-sub">
@@ -659,7 +666,8 @@ function Bubble({ item, index, selected, onSelect }) {
 
 /* ------------------------------ NOTE PANEL ------------------------------ */
 
-function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration, headerRight, goal }) {
+function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration, headerRight, goal,
+                     onChanged, onOpenStuff }) {
   const [text, setText] = useState(item.note ?? '')
   const [status, setStatus] = useState('')       // '' | dirty | saving | saved | error
   const saved = useRef(item.note ?? '')
@@ -729,6 +737,9 @@ function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration, h
                  ? { color: 'var(--danger)', fontWeight: 600 } : undefined}>
             {meta}
           </div>
+          {item.parent_id && (
+            <div className="card-meta">↳ Việc con của: {item._parentTitle ?? 'việc mẹ'}</div>
+          )}
           {goal && (
             <div className="tv-goal" style={{ '--area': areaOf(goal.area)?.color ?? 'var(--rule)' }}>
               <i />{goal.title}{areaOf(goal.area) && <span> · {areaOf(goal.area).label}</span>}
@@ -760,6 +771,11 @@ function NotePanel({ item, isCurrent, onToggle, onEdit, onSave, onSetDuration, h
       </div>
 
       <LinkedResources stuffId={item.id} />
+
+      {/* Chia nhỏ việc mẹ thành việc con (không áp dụng cho habit và cho chính việc con) */}
+      {item.type !== 'habit' && !item.parent_id && (
+        <Subtasks key={item.id} parent={item} onOpen={onOpenStuff} onChanged={onChanged} />
+      )}
 
       <div className="tv-durs">
         <span className="eyebrow" style={{ marginRight: 4 }}>Thời lượng</span>
@@ -885,6 +901,7 @@ const CSS = `
 .wa-item{position:relative;padding:8px 10px;border-radius:10px;cursor:pointer;min-height:44px;box-sizing:border-box;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
 .wa-item:active,.wa-item.sel{background:var(--rule-soft)}
 .wa-t{font-size:15px;font-weight:500;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wa-parent{font-size:11px;opacity:.5;margin-top:1px}
 .wa-time{font-size:12px;opacity:.55;margin-top:2px;font-variant-numeric:tabular-nums}
 .wa-note{font-size:12px;font-weight:600;color:var(--tv-accent);margin-top:2px}
 .wa-note.now{color:var(--tv-red)}

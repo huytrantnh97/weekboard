@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { dateText, iso } from '../lib/dates'
+import { ProgressRing } from './Subtasks'
 
 const ICON = { task: '', event: '◆', habit: '↻' }
 
@@ -53,6 +54,7 @@ export default function StuffCard({ item, onToggle, onOpen, overdue = false,
     item.start_time?.slice(0, 5),
     when,
     dlText,
+    item._parentTitle ? `↳ ${item._parentTitle}` : null,
     overdue ? 'Quá hạn' : late ? 'Quá giờ' : null,
   ].filter(Boolean).join(' · ')
 
@@ -61,6 +63,7 @@ export default function StuffCard({ item, onToggle, onOpen, overdue = false,
     <span className="card-title">
       {icon && <span aria-hidden style={{ marginRight: 5, opacity: 0.55, fontSize: '.85em' }}>{icon}</span>}
       {item.title}
+      {item._kids && <> <ProgressRing kids={item._kids} size={14} /></>}
     </span>
   )
 
